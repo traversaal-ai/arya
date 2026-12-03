@@ -108,8 +108,8 @@ docker compose up --build
 ```
 
 Use whatever name the second command prints: the volume is prefixed with
-your folder name, so a ZIP download unzipped as `arya_-main` gives
-`arya_-main_pg-data`.
+your folder name, so a ZIP download unzipped as `arya-main` gives
+`arya-main_pg-data`.
 
 **To keep the data instead**, change the stored password to match `.env`
 (connections from inside the container are not password-checked):

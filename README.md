@@ -1,10 +1,7 @@
 <p align="center">
   <a href="https://traversaal.ai/arya">
     <picture>
-      <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/media/banner-dark.png">
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/banner-light.png">
-      <source media="(prefers-color-scheme: dark)" srcset="docs/media/banner-dark.webp">
-      <source media="(prefers-color-scheme: light)" srcset="docs/media/banner-light.webp">
       <img width="100%" alt="Arya: open-source voice orchestration. Apache 2.0. Website, WhatsApp, voice calls." src="docs/media/banner-light.webp">
     </picture>
   </a>
@@ -182,7 +179,7 @@ If you have git, open a terminal (on Windows the **Ubuntu** one, see the note
 below) and run:
 
 ```bash
-git clone https://github.com/traversaal-ai/arya_.git arya
+git clone https://github.com/traversaal-ai/arya.git
 cd arya
 ```
 
@@ -328,11 +325,7 @@ receives Meta's webhook, starts a session through the public API, and relays
 text through the room.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/architecture-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/media/architecture-light.png">
-    <img width="880" alt="Arya architecture. The caller's voice goes in and out through the LiveKit server to the agent worker, which listens, thinks and speaks, searches documents and calls tools. Below it sit cloud models, local models, and tools and connectors. On the right, the Arya API starts the call, next to the data stores, observability and evals." src="docs/media/architecture-light.png">
-  </picture>
+  <img width="880" alt="Arya architecture. The caller's voice goes in and out through the LiveKit server to the agent worker, which listens, thinks and speaks, searches documents and calls tools. Below it sit cloud models, local models, and tools and connectors. On the right, the Arya API starts the call, next to the data stores, observability and evals." src="docs/media/architecture-light.png">
 </p>
 
 <p align="center"><sub>Dashed orange lines are live audio. The dashed blue line is the Arya API creating the room and token for a call.</sub></p>
@@ -340,14 +333,10 @@ text through the room.
 ### How a call works
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/architecture-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/media/architecture-light.gif">
-    <img width="880" alt="Animated walkthrough of one call in six stages: voice in, listen, think, speak, voice out, and saved and scored" src="docs/media/architecture-light.gif">
-  </picture>
+  <img width="880" alt="Animated walkthrough of one call in six stages: voice in, listen, think, speak, voice out, and saved and scored" src="docs/media/architecture-light.gif">
 </p>
 
-<p align="center"><sub>A 35-second walkthrough of one call in six stages: voice in, listen, think, speak, voice out, and saved and scored. Source pages, which you can open in a browser to step through it yourself: <a href="docs/media/architecture-light.html">light</a>, <a href="docs/media/architecture-dark.html">dark</a>.</sub></p>
+<p align="center"><sub>A 35-second walkthrough of one call in six stages: voice in, listen, think, speak, voice out, and saved and scored. Source page, which you can open in a browser to step through it yourself: <a href="docs/media/architecture-light.html">docs/media/architecture-light.html</a>.</sub></p>
 
 ### What's in the box
 

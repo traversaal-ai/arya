@@ -63,7 +63,7 @@ The group change needs a fresh login: close the SSH window and open a new one (o
 **Cloning.** While the repo is private, plain clone fails ("password authentication is not supported"). Create a GitHub token first: Settings → Developer settings → Fine-grained token, resource owner set to the org, repository `arya`, permission **Contents: Read-only**, short expiry. If the org blocks fine-grained tokens (the symptom is a misleading 403 "Write access to repository not granted"), fall back to a classic token with the `repo` scope. Use the token as the password at the clone prompt; never embed it in the URL. Delete the token from GitHub once done.
 
 ```bash
-git clone https://github.com/traversaal-ai/arya_.git arya && cd arya
+git clone https://github.com/traversaal-ai/arya.git && cd arya
 # The clone lands on main, which is the release branch: stay on it. An
 # engine on a work branch would pull half-finished code on every update.
 ./scripts/init.sh         # generates .env, livekit.yaml, seaweedfs-s3.json
