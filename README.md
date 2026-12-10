@@ -135,6 +135,26 @@ memory=11GB
 then run `wsl --shutdown` in PowerShell and restart Docker Desktop.
 Without this, the local models swap to disk and time out.
 
+**Optional, on a Mac: run the language model in native Ollama.** The
+bundled `ollama` container works everywhere and stays the default. But
+Docker on macOS cannot use the GPU, so there it runs the model on CPU while
+speech-to-text, the voice and turn detection compete for the same cores.
+Measured on an M-series Mac with 8 GB given to Docker: the first answer took
+56 seconds and the voice stuttered; with the model in the native
+[Ollama app](https://ollama.com/download) the first token arrived in 1 to 3
+seconds. If the local agent feels slow on your Mac, switch it over;
+everything still runs on your machine, with no key:
+
+1. Install and open Ollama for macOS, then `ollama pull qwen2.5:7b` (or any
+   model you like) in a normal terminal.
+2. In Arya, edit your agent, pick **Open source**, open **Advanced
+   settings**, and in the **Brain (LLM)** box set the URL to
+   `http://host.docker.internal:11434/v1` and the model to the tag you
+   pulled. **Check** confirms Arya can reach it.
+3. Free the memory the bundled model holds: `docker compose stop ollama`.
+   (Document search uses the bundled Ollama for embeddings; leave it running
+   if your agent has documents.)
+
 **Optional: send nothing off the machine.** By default the local stack
 still makes a few outbound requests that carry no call content: model
 update checks on every start, Qdrant's anonymous telemetry, Ollama's cloud
@@ -441,6 +461,8 @@ whatever your terminal printed.
 | `api` exits with `password authentication failed for user "arya"` | The `.env` password and the database volume disagree; delete **only** the `pg-data` volume. [Full steps](docs/TROUBLESHOOTING.md#postgres-password-authentication-failed); never `docker compose down -v`. |
 | **Windows:** `ports are not available: exposing port UDP … forbidden by its access permissions` | Windows grabbed part of the `50000-50100` UDP range. `net stop winnat` then `net start winnat` as Administrator, then restart Docker Desktop. [Full steps](docs/TROUBLESHOOTING.md#windows-udp-port-range-blocked). |
 | `livekit` or `seaweedfs` dies at startup, or an empty **folder** named `livekit.yaml` appeared | Its generated config went missing; re-run `./scripts/init.sh`, which reuses your existing keys. |
+| **Mac:** `ports are not available: exposing port UDP 0.0.0.0:500xx … address already in use` | Another app holds a port in the `50000-50100` UDP range (Microsoft Teams is a common one). Quit it, or find it with `lsof -nP -iUDP:500xx`, then `docker compose up` again. |
+| **Mac:** local ("Open source") agent answers after a minute, or the voice stutters and cuts out | The bundled Ollama runs on CPU inside Docker and starves the voice pipeline. Optionally run the model in native Ollama instead: see "No key?" under [Before you start](#before-you-start). |
 | A turn takes several seconds | On Groq or the local provider this is the known trade-off of batch speech-to-text. On OpenAI, STT streams by default; check that `OPENAI_STT_REALTIME` is not set to `0` and the agent's `stt.realtime` is not `false`. |
 
 ---
