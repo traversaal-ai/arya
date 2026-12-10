@@ -3,6 +3,7 @@
 .env.local
 backend/.env.local
 livekit.yaml
+livekit.offline.yaml
 seaweedfs-s3.json
 backend/data/*
 !backend/data/.gitkeep

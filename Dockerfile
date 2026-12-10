@@ -52,6 +52,12 @@ RUN uv run python -c "from huggingface_hub import snapshot_download; \
     snapshot_download('docling-project/docling-models'); \
     snapshot_download('docling-project/docling-layout-heron')"
 COPY backend ./
+# Install the project itself now that its source is here. Without this the
+# first `uv run` in every new container rebuilds it, which downloads the
+# build backend from PyPI: outbound traffic on each start, and a container
+# that cannot start at all with the network off.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_LINK_MODE=copy uv sync --locked
 
 # --- Runtime ---
 FROM base
@@ -78,4 +84,7 @@ COPY --from=frontend --chown=appuser:appuser /fe/dist /app/frontend/dist
 COPY --chown=appuser:appuser docs /app/docs
 WORKDIR /app/backend
 USER appuser
+# The environment is complete at build time; `uv run` must not re-resolve
+# or reinstall at start (that is what reached out to PyPI).
+ENV UV_NO_SYNC=1
 CMD ["uv", "run", "python", "src/agent.py", "start"]

@@ -135,6 +135,22 @@ memory=11GB
 then run `wsl --shutdown` in PowerShell and restart Docker Desktop.
 Without this, the local models swap to disk and time out.
 
+**Optional: send nothing off the machine.** By default the local stack
+still makes a few outbound requests that carry no call content: model
+update checks on every start, Qdrant's anonymous telemetry, Ollama's cloud
+features, and STUN packets to Google and Twilio during calls. When "nothing
+leaves the box" has to be literally true, start once normally so the models
+download, then add the offline overlay:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.offline.yml up
+```
+
+The overlay is for a machine you talk to locally; an internet-facing engine
+needs real STUN and should not use it. If you ran `./scripts/init.sh` before
+this overlay existed, run it again once: it adds the `livekit.offline.yaml`
+the overlay mounts and leaves your existing files alone.
+
 ### 2. Docker Desktop
 
 Docker runs all the moving parts for you, so you don't have to install
