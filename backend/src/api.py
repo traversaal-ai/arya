@@ -4773,7 +4773,21 @@ if RUNTIME_ONLY:
 elif _dist.is_dir():
     # Full mode (see Dockerfile / `npm run build`): one URL for everything —
     # builder SPA at /, widget assets + loader come from the same dist tree.
-    app.mount("/", StaticFiles(directory=_dist, html=True), name="frontend")
+    class _ShellStaticFiles(StaticFiles):
+        """The SPA shell (index.html) must be revalidated on every load.
+        Starlette sends it with an ETag but no Cache-Control, so browsers
+        apply heuristic freshness and keep showing the previous build's
+        shell (and its old script bundle) for hours after an upgrade.
+        Observed once: after a rebuild, Home listed no saved agents until
+        a hard reload. The hashed files under /assets stay cacheable."""
+
+        def file_response(self, full_path, *args, **kwargs):
+            resp = super().file_response(full_path, *args, **kwargs)
+            if str(full_path).endswith(".html"):
+                resp.headers["Cache-Control"] = "no-cache"
+            return resp
+
+    app.mount("/", _ShellStaticFiles(directory=_dist, html=True), name="frontend")
 else:
     logger.warning(
         f"frontend build not found at {_dist} — API only. "

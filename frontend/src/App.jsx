@@ -302,7 +302,12 @@ export default function App() {
       setLeaveOpen(true);
       return;
     }
-    discardRef.current = dest; // arrival effect drops the in-flight cfg
+    // Only Home means "done with this agent". Going to look at something
+    // (Dashboard, Conversations, Visitors, Deployments) keeps the saved
+    // agent in context, so Back returns to it — the call window already
+    // behaved this way; from Preview the same menu items dropped the agent
+    // and Back fell through to Home.
+    if (dest === "home") discardRef.current = dest;
     setActionErr(null);
     navigate(dest);
   }
