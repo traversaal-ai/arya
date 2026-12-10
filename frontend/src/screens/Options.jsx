@@ -72,7 +72,12 @@ const EVAL_JUDGES = [
   { id: "tool_use", label: "Tool usage", hint: "used web search and other tools correctly (skipped on conversations without tools)" },
 ];
 
-const JUDGE_PROVIDER_LABEL = { openai: "OpenAI", groq: "Groq", gemini: "Gemini" };
+const JUDGE_PROVIDER_LABEL = {
+  openai: "OpenAI",
+  groq: "Groq",
+  gemini: "Gemini",
+  openrouter: "OpenRouter",
+};
 
 /* API key field. A saved key renders redacted (first5…last5, from the
    server) in a locked input with an Update button; Update unlocks the
@@ -379,6 +384,9 @@ export default function Options({
   const [vllmTtsUrl, setVllmTtsUrl] = useState(cfg.local?.vllm?.tts_url || "");
   const [vllmTtsModel, setVllmTtsModel] = useState(cfg.local?.vllm?.tts_model || "");
   const [localCheck, setLocalCheck] = useState({}); // stage key -> {busy, ok, models, error}
+  // OpenRouter: the brain only, as OpenRouter names the model; ears and
+  // voice are the bundled Whisper + Kokoro, so there is nothing else to pick.
+  const [openrouterModel, setOpenrouterModel] = useState(cfg.openrouter?.llm_model || "");
   const [searchProv, setSearchProv] = useState(
     // "custom" (removed) migrates to Tavily, its closest replacement.
     cfg.search?.provider === "custom" ? "tavily" : cfg.search?.provider || "serpapi"
@@ -475,6 +483,7 @@ export default function Options({
   const gTtsId = useId();
   const gVoiceId = useId();
   const backendId = useId();
+  const orModelId = useId();
   const embId = useId();
   const searchProvId = useId();
   const endpointId = useId();
@@ -519,6 +528,9 @@ export default function Options({
           setLlmModel((v) => v || m.defaults.llm_model);
           setTtsModel((v) => v || m.defaults.tts_model);
           setVoice((v) => v || m.defaults.voice);
+          setOpenrouterModel(
+            (v) => v || m.defaults_by_provider?.openrouter?.llm_model || ""
+          );
           setModelsErr("");
         })
         .catch((e) =>
@@ -942,6 +954,11 @@ export default function Options({
         expressive: geminiExpressive,
       };
     }
+    if (provider === "openrouter") {
+      // Saved even when blank: the server then reports the missing model
+      // instead of silently running a default the user just cleared.
+      next.openrouter = { ...base.openrouter, llm_model: openrouterModel.trim() };
+    }
     if (provider === "local") {
       // base.local's own stt_model/voice (the bundled Speaches config) pass
       // through untouched via ...base.local — only the backend choice and
@@ -1344,6 +1361,66 @@ export default function Options({
             )}
         </OptCard>
         <OptCard
+          on={provider === "openrouter"}
+          inputId="provider-openrouter"
+          onSelect={() => setProvider("openrouter")}
+          input={
+            <input
+              id="provider-openrouter"
+              type="radio"
+              name="provider"
+              checked={provider === "openrouter"}
+              onChange={() => setProvider("openrouter")}
+            />
+          }
+          title="OpenRouter"
+          info={
+              <InfoIcon>
+                Hundreds of hosted models behind one key. The conversation
+                text goes to OpenRouter; speech recognition and the voice run
+                on this machine (bundled Whisper + Kokoro).
+                <ol>
+                  <li>
+                    Login to{" "}
+                    <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
+                      openrouter.ai
+                    </a>
+                  </li>
+                  <li>Go to Keys</li>
+                  <li>Create a new API key and save it</li>
+                  <li>Copy the API key and paste in the box</li>
+                </ol>
+              </InfoIcon>
+          }
+        >
+            {provider === "openrouter" && (
+              <div className="opt-extra">
+                <ApiKeyField
+                  label="OpenRouter API key"
+                  name="openrouter"
+                  masked={masked.openrouter}
+                  onSave={saveKey}
+                  onPending={keyPending}
+                />
+                <div className="field" style={{ marginTop: 14, marginBottom: 0 }}>
+                  <label className="label" htmlFor={orModelId}>Model</label>
+                  <input
+                    id={orModelId}
+                    className="input"
+                    value={openrouterModel}
+                    onChange={(e) => setOpenrouterModel(e.target.value)}
+                    placeholder="openai/gpt-4.1-mini"
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                  <div className="hint">
+                    As OpenRouter names it, e.g. openai/gpt-4.1-mini.
+                  </div>
+                </div>
+              </div>
+            )}
+        </OptCard>
+        <OptCard
           on={provider === "local"}
           inputId="provider-local"
           onSelect={() => setProvider("local")}
@@ -1595,6 +1672,16 @@ export default function Options({
                     transcript stays clean.
                   </span>
                 </label>
+              </div>
+            )}
+            {provider === "openrouter" && (
+              <div style={{ marginBottom: 24 }}>
+                <p className="hint" style={{ marginTop: -8, marginBottom: 10 }}>
+                  Ears and voice run on this machine: the bundled Whisper and
+                  Kokoro, as on the Open source provider. The brain is the
+                  model chosen above.
+                </p>
+                <VoicePreview provider="local" model="kokoro" voice="af_heart" />
               </div>
             )}
             {provider === "local" && (
@@ -2179,7 +2266,7 @@ export default function Options({
                 plus one per answer for accuracy and relevancy (they are
                 judged answer by answer so a single wrong fact cannot hide
                 in an average). Typically a cent or less per conversation. The judge
-                runs on OpenAI, Groq or Gemini, with a backup model that
+                runs on OpenAI, Groq, Gemini or OpenRouter, with a backup model that
                 retries any check the first one fails. Local models can't
                 run the judge reliably.
               </InfoIcon>

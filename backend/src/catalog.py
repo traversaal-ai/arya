@@ -18,7 +18,7 @@ does this in the endpoints that serve catalog data, the worker once per
 job. The cache TTL is short (5 s) so a PUT takes effect on the next call
 without any restart.
 
-NOTE: the list of *pipeline providers* (openai/groq/local) is NOT a
+NOTE: the list of *pipeline providers* (openai/groq/local/...) is NOT a
 catalog. Adding a provider genuinely requires a code branch in
 providers.build_session(), so pretending it's data would lie. It lives
 here only so config.validate() and providers.py share one definition.
@@ -33,7 +33,7 @@ logger = logging.getLogger("catalog")
 # Pipeline providers are code (a branch each in providers.build_session) —
 # one definition, imported by config.validate() and providers.py so the
 # whitelist and its error message can never drift apart again.
-SUPPORTED_PROVIDERS = ("openai", "groq", "local", "gemini")
+SUPPORTED_PROVIDERS = ("openai", "groq", "local", "gemini", "openrouter")
 
 _OPENAI_VOICES_FULL = [
     "alloy", "ash", "ballad", "coral", "echo", "fable",
@@ -113,6 +113,13 @@ SEEDS: dict[str, object] = {
         "llm_model": "openai/gpt-oss-120b",
         "tts_model": "canopylabs/orpheus-v1-english",
         "voice": "hannah",
+    },
+    # OpenRouter: the brain only, on any of its hosted models behind one
+    # OPENROUTER_API_KEY (ids as OpenRouter names them, vendor/model). Ears
+    # and voice run on the bundled Speaches container, same as `local`, so
+    # the speech models and voice come from local_defaults.
+    "openrouter_defaults": {
+        "llm_model": "openai/gpt-4.1-mini",
     },
     # Gemini: one GOOGLE_API_KEY covers all three stages. STT, LLM and TTS
     # all authenticate with the plain Gemini API key — Google Cloud STT
@@ -1260,7 +1267,7 @@ def _validate(name: str, data) -> None:
             _require(isinstance(m.get("voices"), list) and m["voices"],
                      "every 'tts' entry needs a non-empty 'voices' list")
     elif name in ("openai_defaults", "groq_defaults", "local_defaults",
-                  "gemini_defaults"):
+                  "gemini_defaults", "openrouter_defaults"):
         _require(isinstance(data, dict), "must be an object")
         needed = {
             "openai_defaults": ("stt_model", "llm_model", "tts_model", "voice"),
@@ -1268,6 +1275,7 @@ def _validate(name: str, data) -> None:
             "local_defaults": ("stt_model", "llm_model", "voice",
                                "speaches_tts_model"),
             "gemini_defaults": ("stt_model", "llm_model", "tts_model", "voice"),
+            "openrouter_defaults": ("llm_model",),
         }[name]
         for k in needed:
             _require(isinstance(data.get(k), str) and data[k],

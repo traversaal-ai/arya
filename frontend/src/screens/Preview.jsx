@@ -28,6 +28,7 @@ const PROVIDER_LABEL = {
   openai: "OpenAI",
   groq: "Groq · open models",
   gemini: "Gemini",
+  openrouter: "OpenRouter",
 };
 
 // Icon names the tool_catalog may reference, resolved against the lucide
@@ -206,11 +207,16 @@ export default function Preview({
   // Gemini keeps its models in their own config group (see Options.jsx),
   // so nothing here reads cfg.stt/llm/tts for it.
   const geminiDefaults = catalogs?.defaults_by_provider?.gemini || {};
+  // OpenRouter: hosted brain, bundled Speaches ears and voice (as local).
+  const openrouterDefaults = catalogs?.defaults_by_provider?.openrouter || {};
+  const speaches = cfg.provider === "openrouter";
   const stt =
     cfg.provider === "groq"
       ? cfg.groq?.stt_model || groqDefaults.stt_model || "…"
       : cfg.provider === "gemini"
         ? geminiDefaults.stt_model || "…"
+      : speaches
+        ? cfg.openrouter?.stt_model || localDefaults.stt_model || "…"
       : cfg.provider === "local"
         ? (localBackend === "vllm" && localVllm.stt_model) ||
           cfg.local?.stt_model || localDefaults.stt_model || "…"
@@ -220,6 +226,8 @@ export default function Preview({
       ? cfg.groq?.llm_model || groqDefaults.llm_model || "…"
       : cfg.provider === "gemini"
         ? cfg.gemini?.llm_model || geminiDefaults.llm_model || "…"
+      : speaches
+        ? cfg.openrouter?.llm_model || openrouterDefaults.llm_model || "…"
       : cfg.provider === "local"
         ? localBackend === "vllm"
           ? localVllm.llm_model || "(vLLM model not set)"
@@ -231,6 +239,8 @@ export default function Preview({
       ? cfg.groq?.tts_model || groqDefaults.tts_model || "…"
       : cfg.provider === "gemini"
         ? cfg.gemini?.tts_model || geminiDefaults.tts_model || "…"
+      : speaches
+        ? localDefaults.speaches_tts_model || "…"
       : cfg.provider === "local"
         ? (localBackend === "vllm" && localVllm.tts_model) ||
           localDefaults.speaches_tts_model || "…"
@@ -240,6 +250,8 @@ export default function Preview({
       ? cfg.groq?.voice || groqDefaults.voice || "…"
       : cfg.provider === "gemini"
         ? cfg.gemini?.voice || geminiDefaults.voice || "…"
+      : speaches
+        ? cfg.openrouter?.voice || localDefaults.voice || "…"
       : cfg.provider === "local"
         ? cfg.local?.voice || localDefaults.voice || "…"
         : cfg.tts?.voice || modelDefaults?.voice || "…";
