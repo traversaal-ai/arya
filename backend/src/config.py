@@ -34,7 +34,7 @@ AGENTS_DIR = DATA_DIR / "agents"
 # Same store on purpose: masking, env fallback and the Options key fields
 # all come for free, and one Google Cloud app serves every Google connector.
 KEY_NAMES = (
-    "openai", "groq", "gemini", "serpapi", "ares", "tavily", "mem0",
+    "openai", "groq", "gemini", "openrouter", "serpapi", "ares", "tavily", "mem0",
     "google_oauth_client_id", "google_oauth_client_secret",
 )
 
@@ -44,6 +44,7 @@ KEY_ENV_VARS = {
     "openai": "OPENAI_API_KEY",
     "groq": "GROQ_API_KEY",
     "gemini": "GOOGLE_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
     "serpapi": "SERPAPI_API_KEY",
     "ares": "ARES_API_KEY",
     "tavily": "TAVILY_API_KEY",
@@ -460,7 +461,9 @@ def vision_capable(cfg: dict) -> bool:
         ) or "").lower()
         prefixes = defaults.get("vision_model_prefixes") or []
         return any(model.startswith(str(p).lower()) for p in prefixes)
-    # Groq serves text-only open models today.
+    # Groq serves text-only open models today. OpenRouter's model id is
+    # free text across hundreds of models; declining photos is the safe
+    # default rather than guessing which ones take images.
     return False
 
 
@@ -541,6 +544,18 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
         problems.append("Groq API key is missing — add it in Setup.")
     elif provider == "gemini" and not keys.get("gemini"):
         problems.append("Google API key is missing. Add it in Setup.")
+    elif provider == "openrouter":
+        if not keys.get("openrouter"):
+            problems.append("OpenRouter API key is missing — add it in Options.")
+        # A blank field means "use the catalog default"; only a value that
+        # is present but empty (whitespace, or "" saved over the default)
+        # would reach OpenRouter as no model at all.
+        model = (cfg.get("openrouter", {}) or {}).get("llm_model")
+        if model is not None and not str(model).strip():
+            problems.append(
+                "OpenRouter needs a model name — add it in Options, e.g."
+                " openai/gpt-4.1-mini."
+            )
     elif provider == "local":
         lcl = cfg.get("local", {}) or {}
         # Ollama always has a bundled fallback (http://localhost:11434); vLLM
@@ -551,6 +566,15 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
         ).strip():
             problems.append(
                 "vLLM backend needs an LLM endpoint URL — add it in Options."
+            )
+        if lcl.get("backend") == "vllm" and not (
+            lcl.get("vllm", {}).get("llm_model") or ""
+        ).strip():
+            # The worker refuses to start without one, and the call would
+            # otherwise sit on "Connecting" with the reason only in its log.
+            problems.append(
+                "vLLM backend needs an LLM model name — add it in Options"
+                " under Brain (LLM)."
             )
     cap = cfg.get("llm", {}).get("max_response_tokens")
     if cap is not None:
@@ -586,7 +610,8 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
     if evals_cfg.get("enabled"):
         choice = evals_cfg.get("judge_provider", "agent")
         judge = provider if choice == "agent" else choice
-        labels = {"openai": "OpenAI", "groq": "Groq", "gemini": "Gemini"}
+        labels = {"openai": "OpenAI", "groq": "Groq", "gemini": "Gemini",
+                  "openrouter": "OpenRouter"}
         if judge == "local":
             problems.append(
                 "AI evaluation needs an OpenAI, Groq or Gemini judge. Pick"

@@ -57,6 +57,8 @@ LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "host.docker.inte
 # reaches the bundled containers by these names.
 SERVICE_HOSTNAMES = {"speaches": "speaches", "ollama": "ollama", "vllm": "vllm"}
 PROVIDER_WORDS = {"livekit": "LiveKit", "ollama": "Ollama", "speaches": "Speaches", "vllm": "vLLM"}
+# Hosted OpenAI-compatible APIs the worker reaches by host, named as such.
+CLOUD_HOSTNAMES = {"openrouter.ai": "OpenRouter"}
 
 
 def _host(url_or_host):
@@ -85,6 +87,8 @@ def provider_label(raw, hosts=None):
         return name if name == "LiveKit" else f"{name} (local)"
     h = _host(r)
     hostname = h.split(":")[0]
+    if hostname in CLOUD_HOSTNAMES:
+        return CLOUD_HOSTNAMES[hostname]
     backend = SERVICE_HOSTNAMES.get(hostname)
     for key, hs in (hosts or {}).items():
         if h in hs or hostname in hs:

@@ -56,7 +56,7 @@ admissions, travel planning, and more.
 ## Features
 
 - **Voice and text in one session**: real-time voice **and** text chat with the same agent; you can interrupt it mid-sentence.
-- **Four providers to pick from**: **OpenAI** (one key), **Gemini** (one key, Google ears/brain/voice), **Groq** (open models, hosted free tier, one key), or **fully local** (Whisper + Qwen + Kokoro via Ollama, no key at all, or point it at your own **vLLM** server).
+- **Five providers to pick from**: **OpenAI** (one key), **Gemini** (one key, Google ears/brain/voice), **Groq** (open models, hosted free tier, one key), **OpenRouter** (any hosted model as the brain, local ears and voice), or **fully local** (Whisper + Qwen + Kokoro via Ollama, no key at all, or point it at your own **vLLM** server).
 - **Answers from your documents**: upload PDFs/Word/text documents; the agent answers from them and cites the source.
 - **Live web search**: current info such as prices, news and opening hours.
 - **Memory**: the agent remembers you between calls (optional, switch on under Advanced settings; remembers each visitor per browser, and a Visitors screen shows or forgets what it knows).
@@ -117,6 +117,12 @@ generous free tier, very fast.
 **Gemini (one key, Google):** go to <https://aistudio.google.com/apikey>,
 sign in, and create a key. One key covers transcription, the brain and the
 voice; the Gemini voices are the most expressive of the hosted options.
+
+**OpenRouter (any hosted model, one key):** go to <https://openrouter.ai/keys>,
+create a key, then pick **OpenRouter** in the agent's options and type the
+model as OpenRouter names it (default `openai/gpt-4.1-mini`). Only the
+conversation text goes to OpenRouter: ears and voice run on this machine
+(bundled Whisper + Kokoro via Speaches), so it needs the `speaches` service.
 
 **No key?** The key-less option, **"Open source"** (fully on your machine),
 runs Whisper + Llama + Kokoro locally via **Ollama** (or point it at your
@@ -357,9 +363,10 @@ text through the room.
 
 The pipeline is **cascaded**: speech-to-text → LLM → text-to-speech as
 separate, swappable stages, with local voice activity detection and turn
-detection. Four providers, chosen per agent in the UI. The table compares
-three of them; **Gemini** is the fourth and runs all three stages on one
-Google key.
+detection. Five providers, chosen per agent in the UI. The table compares
+three of them; **Gemini** runs all three stages on one Google key, and
+**OpenRouter** puts any OpenRouter-hosted brain between the local
+Whisper ears and Kokoro voice.
 
 | | OpenAI (default) | Groq (open models) | Open source (local) |
 |---|---|---|---|

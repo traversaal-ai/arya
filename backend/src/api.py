@@ -233,6 +233,7 @@ class KeysReq(BaseModel):
     openai: str | None = None
     groq: str | None = None
     gemini: str | None = None
+    openrouter: str | None = None
     serpapi: str | None = None
     ares: str | None = None
     tavily: str | None = None
@@ -286,6 +287,7 @@ async def list_models():
             "groq": catalog.get("groq_defaults"),
             "local": catalog.get("local_defaults"),
             "gemini": catalog.get("gemini_defaults"),
+            "openrouter": catalog.get("openrouter_defaults"),
         },
         "gemini": catalog.get("gemini_models"),
         "search": catalog.get("search_providers"),

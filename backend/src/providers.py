@@ -29,11 +29,16 @@ Cascaded pipelines only (STT → LLM → TTS as separate stages):
                       falls back to the bundled Speaches endpoint too,
                       unless explicitly pointed elsewhere.
            Needs ~8 GB free RAM for the bundled containers.
+  openrouter — the brain on any OpenRouter-hosted model behind one
+           OPENROUTER_API_KEY (`openrouter.llm_model`, OpenRouter's
+           vendor/model id); ears and voice are the bundled Speaches
+           container exactly as on local's ollama backend. Only the
+           conversation text leaves the machine.
 
 All use Silero VAD + the SDK's local turn detector. STT is streaming on
 openai (realtime transcription websocket, interim results,
 OPENAI_STT_REALTIME=0 to fall back) and on gemini (Live API), and batch on
-groq/local, whose endpoints only offer whole-utterance transcription. Speech-to-speech
+groq/local/openrouter, whose endpoints only offer whole-utterance transcription. Speech-to-speech
 models are deliberately NOT wired up: cascaded keeps every stage swappable
 and observable (per-stage metrics, RAG injection between STT and LLM). To
 add a provider: add a branch here and a template `provider` value;
@@ -94,6 +99,7 @@ GROQ_REASONING_MIN_CAP = 500
 # directly and would otherwise have to hardcode them a second time.
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 
 def _extra_llm_kwargs(target, wanted: dict) -> dict:
@@ -249,7 +255,8 @@ def build_judge_llm(cfg: dict, keys: dict, *, fallback: bool = False):
     tool-call mid-JSON.
 
     cfg.evals.judge_provider: "agent" (default) follows the agent's own
-    provider and key; "openai"/"groq" override it, so a local-provider
+    provider and key (an openrouter agent is judged through OpenRouter);
+    "openai"/"groq"/"gemini" override it, so a local-provider
     agent can still be judged by a cloud model.
 
     The MODEL is pinned per provider, never inherited from the agent.
@@ -300,6 +307,20 @@ def build_judge_llm(cfg: dict, keys: dict, *, fallback: bool = False):
             else os.environ.get("EVALS_JUDGE_MODEL_OPENAI", "gpt-4.1-mini")
         )
         return openai.LLM(model=model, api_key=keys["openai"])
+    if provider == "openrouter":
+        if not keys.get("openrouter"):
+            return None
+        # Same pair as the openai judge, reached through OpenRouter: an
+        # OpenRouter-only user gets evals without a second key, and the
+        # judge stays a known-good tool caller rather than whichever model
+        # the agent itself talks on.
+        model = (
+            os.environ.get("EVALS_JUDGE_FALLBACK_OPENROUTER", "openai/gpt-4o-mini")
+            if fallback
+            else os.environ.get("EVALS_JUDGE_MODEL_OPENROUTER", "openai/gpt-4.1-mini")
+        )
+        return openai.LLM(model=model, base_url=OPENROUTER_BASE_URL,
+                          api_key=keys["openrouter"])
     if provider == "gemini":
         if not keys.get("gemini"):
             return None
@@ -316,29 +337,86 @@ def build_judge_llm(cfg: dict, keys: dict, *, fallback: bool = False):
     return None
 
 
+def _speaches_stages(group: dict, overrides: dict | None = None) -> dict:
+    """Where the speech stages of a Speaches-backed provider run, and with
+    which models. `group` is the provider's own config group merged over
+    local_defaults (so its `stt_model`/`voice` win when set); `overrides`
+    is a vLLM-style {stt,tts}_{url,model} dict, blank fields falling back
+    to the bundled Speaches container. Shared by build_session and
+    speech_endpoint so a call and a WhatsApp voice note never disagree."""
+    defaults = catalog.get("local_defaults")
+    merged = defaults | (group or {})
+    o = overrides or {}
+    speaches = config.speaches_url() + "/v1"
+    return {
+        "stt_base": config._normalize_base_url(o.get("stt_url"), speaches),
+        "stt_model": o.get("stt_model") or merged["stt_model"],
+        "tts_base": config._normalize_base_url(o.get("tts_url"), speaches),
+        "tts_model": o.get("tts_model") or defaults["speaches_tts_model"],
+        "voice": merged["voice"],
+    }
+
+
+def _openai_compatible_llm(model: str, base_url: str, api_key: str,
+                           llm_cfg: dict, has_tools: bool):
+    """An openai.LLM against any OpenAI-compatible /v1 (vLLM, OpenRouter)."""
+    return openai.LLM(
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        temperature=llm_cfg.get("temperature", DEFAULT_TEMPERATURE),
+        **({"parallel_tool_calls": False} if has_tools else {}),
+        **_extra_llm_kwargs(openai.LLM, {"cap": _response_cap(llm_cfg)}),
+    )
+
+
+def _speaches_session(
+    cfg: dict, stt_cfg: dict, prompt: str | None, stages: dict, llm,
+    *, text_only: bool,
+) -> AgentSession:
+    """A session whose ears and voice are Whisper + Kokoro on a Speaches-
+    style endpoint (see _speaches_stages) around the given LLM."""
+    stt_kwargs = {
+        "model": stages["stt_model"],
+        "language": stt_cfg.get("language", "en"),
+        "base_url": stages["stt_base"],
+        "api_key": "not-needed",
+    }
+    if prompt:
+        stt_kwargs["prompt"] = prompt
+
+    return _session(
+        text_only,
+        stt=openai.STT(**stt_kwargs),
+        llm=llm,
+        tts=_LocalTTS(
+            model=stages["tts_model"],
+            voice=stages["voice"],
+            base_url=stages["tts_base"],
+            api_key="not-needed",
+            response_format="wav",
+        ),
+        vad=silero.VAD.load(),
+        turn_handling=_turn_handling(cfg),
+        max_tool_steps=MAX_TOOL_STEPS,
+        conn_options=LOCAL_CONN_OPTIONS,
+    )
+
+
 def _build_local_session(
     cfg: dict, stt_cfg: dict, llm_cfg: dict, prompt: str | None, has_tools: bool,
     *, text_only: bool = False,
 ) -> AgentSession:
     lcl_cfg = cfg.get("local", {}) or {}
-    local_defaults = catalog.get("local_defaults")
-    speaches_tts_model = local_defaults["speaches_tts_model"]
     # `|` merge: a pre-existing saved agent's flat {stt_model, llm_model,
     # voice} (no `backend`/`ollama`/`vllm` keys) still resolves correctly —
     # every `.get("llm_model")` below falls through to this merged dict.
-    lcl = local_defaults | lcl_cfg
+    lcl = catalog.get("local_defaults") | lcl_cfg
     backend = lcl_cfg.get("backend", "ollama")
 
     if backend == "vllm":
         v = lcl_cfg.get("vllm", {}) or {}
-        stt_base = config._normalize_base_url(
-            v.get("stt_url"), config.speaches_url() + "/v1"
-        )
-        stt_model = v.get("stt_model") or lcl["stt_model"]
-        tts_base = config._normalize_base_url(
-            v.get("tts_url"), config.speaches_url() + "/v1"
-        )
-        tts_model = v.get("tts_model") or speaches_tts_model
+        stages = _speaches_stages(lcl_cfg, v)
         # No bundled fallback for the LLM — we ship no vLLM server, so a
         # blank endpoint/model here is a configuration error, not a default
         # to fall back to. config.validate() surfaces this before Test;
@@ -350,22 +428,14 @@ def _build_local_session(
                 "local.vllm needs both llm_url and llm_model — vLLM has no"
                 " bundled server (see agents.md → Swap the OpenAI models)"
             )
-        llm_base = config._normalize_base_url(llm_url_raw)
-        llm = openai.LLM(
-            model=llm_model,
-            base_url=llm_base,
-            api_key="not-needed",
-            temperature=llm_cfg.get("temperature", DEFAULT_TEMPERATURE),
-            **({"parallel_tool_calls": False} if has_tools else {}),
-            **_extra_llm_kwargs(openai.LLM, {"cap": _response_cap(llm_cfg)}),
+        llm = _openai_compatible_llm(
+            llm_model, config._normalize_base_url(llm_url_raw), "not-needed",
+            llm_cfg, has_tools,
         )
     else:
         # ollama: STT/TTS are not configurable — no usable route on Ollama
         # for either — so they stay pinned to the bundled Speaches endpoint.
-        stt_base = config.speaches_url() + "/v1"
-        stt_model = lcl["stt_model"]
-        tts_base = config.speaches_url() + "/v1"
-        tts_model = speaches_tts_model
+        stages = _speaches_stages(lcl_cfg)
         o = lcl_cfg.get("ollama", {}) or {}
         llm_base = config._normalize_base_url(
             o.get("llm_url"), config.ollama_url() + "/v1"
@@ -382,31 +452,24 @@ def _build_local_session(
             ),
         )
 
-    stt_kwargs = {
-        "model": stt_model,
-        "language": stt_cfg.get("language", "en"),
-        "base_url": stt_base,
-        "api_key": "not-needed",
-    }
-    if prompt:
-        stt_kwargs["prompt"] = prompt
+    return _speaches_session(cfg, stt_cfg, prompt, stages, llm,
+                             text_only=text_only)
 
-    return _session(
-        text_only,
-        stt=openai.STT(**stt_kwargs),
-        llm=llm,
-        tts=_LocalTTS(
-            model=tts_model,
-            voice=lcl["voice"],
-            base_url=tts_base,
-            api_key="not-needed",
-            response_format="wav",
-        ),
-        vad=silero.VAD.load(),
-        turn_handling=_turn_handling(cfg),
-        max_tool_steps=MAX_TOOL_STEPS,
-        conn_options=LOCAL_CONN_OPTIONS,
+
+def _build_openrouter_session(
+    cfg: dict, keys: dict, stt_cfg: dict, llm_cfg: dict, prompt: str | None,
+    has_tools: bool, *, text_only: bool = False,
+) -> AgentSession:
+    """OpenRouter brain, bundled Speaches ears and voice (as local/ollama)."""
+    group = cfg.get("openrouter", {}) or {}
+    llm_model = (
+        group.get("llm_model") or catalog.get("openrouter_defaults")["llm_model"]
+    ).strip()
+    llm = _openai_compatible_llm(
+        llm_model, OPENROUTER_BASE_URL, keys["openrouter"], llm_cfg, has_tools,
     )
+    return _speaches_session(cfg, stt_cfg, prompt, _speaches_stages(group), llm,
+                             text_only=text_only)
 
 
 def gemini_style(options: dict) -> str:
@@ -477,29 +540,26 @@ def speech_endpoint(cfg: dict, keys: dict) -> dict:
             if g.get("expressive") else "",
         }
 
-    if provider == "local":
-        lcl_cfg = cfg.get("local", {}) or {}
-        defaults = catalog.get("local_defaults")
-        lcl = defaults | lcl_cfg
-        speaches = config.speaches_url() + "/v1"
-        if lcl_cfg.get("backend") == "vllm":
-            v = lcl_cfg.get("vllm", {}) or {}
-            stt_base = config._normalize_base_url(v.get("stt_url"), speaches)
-            tts_base = config._normalize_base_url(v.get("tts_url"), speaches)
-            stt_model = v.get("stt_model") or lcl["stt_model"]
-            tts_model = v.get("tts_model") or defaults["speaches_tts_model"]
+    if provider in ("local", "openrouter"):
+        # Both speak through Speaches; only local's vllm backend may point
+        # the two speech stages elsewhere.
+        if provider == "local":
+            lcl_cfg = cfg.get("local", {}) or {}
+            st = _speaches_stages(
+                lcl_cfg,
+                (lcl_cfg.get("vllm") or {}) if lcl_cfg.get("backend") == "vllm"
+                else None,
+            )
         else:
-            stt_base = tts_base = speaches
-            stt_model = lcl["stt_model"]
-            tts_model = defaults["speaches_tts_model"]
+            st = _speaches_stages(cfg.get("openrouter", {}) or {})
         return {
             "provider": provider,
-            "base_url": stt_base,
-            "tts_base_url": tts_base,
+            "base_url": st["stt_base"],
+            "tts_base_url": st["tts_base"],
             "api_key": "not-needed",
-            "stt_model": stt_model,
-            "tts_model": tts_model,
-            "voice": lcl["voice"],
+            "stt_model": st["stt_model"],
+            "tts_model": st["tts_model"],
+            "voice": st["voice"],
             "tts_format": "wav",
         }
 
@@ -586,6 +646,10 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
     if provider == "local":
         return _build_local_session(
             cfg, stt_cfg, llm_cfg, prompt, has_tools, text_only=text_only)
+
+    if provider == "openrouter":
+        return _build_openrouter_session(
+            cfg, keys, stt_cfg, llm_cfg, prompt, has_tools, text_only=text_only)
 
     if provider == "groq":
         g = catalog.get("groq_defaults") | cfg.get("groq", {})
