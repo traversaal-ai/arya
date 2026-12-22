@@ -50,11 +50,11 @@ export default function Home({ onCreateNew, onOpenSaved }) {
   return (
     <div>
       <h1 className="h-serif hero">
-        Build a <em>voice agent</em> in minutes
+        Set up a voice agent that <em>answers your customers</em>
       </h1>
       <p className="sub">
-        Create a voice agent for your business and integrate it in your
-        website.
+        It talks with visitors on your website, answers from your own
+        documents, and keeps a transcript of every conversation.
       </p>
 
       {listErr && (
@@ -88,6 +88,9 @@ export default function Home({ onCreateNew, onOpenSaved }) {
                   <IndustryIcon value={a.industry} />
                 </div>
                 <div className="card-title">{a.name}</div>
+                {a.business_name && (
+                  <div className="card-biz">{a.business_name}</div>
+                )}
                 <div className="card-desc">{a.description}</div>
               </button>
             ))}

@@ -96,8 +96,8 @@ export default function History({ onBack, onDetail, onOpenAgent, onVisitor }) {
       </h1>
       <p className="sub">
         {source
-          ? "Conversations recorded on the selected engine: transcripts, sources cited, and per-turn metrics."
-          : "Every conversation is stored locally (Postgres): transcripts, sources cited, and per-turn metrics."}
+          ? "Conversations recorded on the selected engine. Open one to read the transcript, the sources the agent used, and how fast it answered."
+          : "Conversations are saved on your own server. Open one to read the transcript, the sources the agent used, and how fast it answered."}
       </p>
       {engines.length > 0 && (
         <div className="ins-filters">
@@ -125,7 +125,7 @@ export default function History({ onBack, onDetail, onOpenAgent, onVisitor }) {
         <p className="sub">
           {source
             ? "No conversations on this engine yet."
-            : "No conversations yet. Go talk to an agent!"}
+            : "No conversations yet. Open an agent and press Test agent to start one."}
         </p>
       )}
       {convs && convs.length > 0 && (
