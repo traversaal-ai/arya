@@ -8,15 +8,15 @@
 ARG PYTHON_VERSION=3.12
 
 # --- Frontend build ---
-FROM node:22-alpine AS frontend
+FROM node:22.24.0-alpine3.25 AS frontend
 WORKDIR /fe
-COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm install
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
 COPY frontend ./
 RUN npm run build
 
 # --- Python base ---
-FROM ghcr.io/astral-sh/uv:python${PYTHON_VERSION}-bookworm-slim AS base
+FROM ghcr.io/astral-sh/uv:0.9.30-python${PYTHON_VERSION}-bookworm-slim AS base
 ENV PYTHONUNBUFFERED=1
 ENV UV_COMPILE_BYTECODE=1
 ENV HF_HOME=/app/.cache/huggingface

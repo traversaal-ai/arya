@@ -36,8 +36,8 @@ cat <<EOF
 
 shopdemo is ready.
 
-Connect it to an agent: Options, Connectors, Add database, paste this
-string, then attach the connection to the agent. The check and the agent
+Connect it to an agent: Edit agent, Advanced settings, Connectors, Add
+database, paste this string, then attach the connection to the agent. The check and the agent
 both run in containers, and host.docker.internal reaches this Postgres
 from both:
 

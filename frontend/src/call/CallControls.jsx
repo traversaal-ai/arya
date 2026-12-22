@@ -87,7 +87,11 @@ export function MicToggle({ big = true }) {
     <button
       type="button"
       className={(isMicrophoneEnabled ? "icon-btn" : "icon-btn muted") + size}
-      onClick={() => localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled)}
+      onClick={() =>
+        // A refusal is shown by MicNotice, which reads the participant's
+        // last microphone error; here it only must not go unhandled.
+        localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled).catch(() => {})
+      }
       aria-label={label}
       aria-pressed={!isMicrophoneEnabled}
       title={label}

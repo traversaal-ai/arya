@@ -8,7 +8,7 @@ anything.
 ## Repo map
 
 ```
-docker-compose.yml     11 services (9 long-running + `ollama-init`/`speaches-init`,
+docker-compose.yml     12 services (10 long-running + `ollama-init`/`speaches-init`,
                        one-shot model pullers); `api` serves UI+API on :8000, `agent-worker`
                        runs the voice agent under network_mode: host.
                        WEIGHT: ollama 8 GB + speaches 3 GB of images serve
@@ -250,7 +250,7 @@ backend/
                        (API side), OAuth code exchange + refresh, and
                        build_toolsets(cfg) for the worker: one LiveKit
                        MCPToolset per attached connection, connected under a
-                       4 s budget, dead ones dropped, duplicate tool names
+                       10 s budget (SETUP_BUDGET_S), dead ones dropped, duplicate tool names
                        filtered. Shared by api.py and agent.py; no FastAPI.
                        call_tool(conn, tool, args) runs ONE tool on an open
                        connector from worker code, outside the model's turn,
@@ -321,9 +321,13 @@ backend/
                        server. asyncio_mode=auto. The postgres-connector
                        tests (SQL guard, packing, plus a live round trip
                        through mcp_server proving Postgres itself refuses a
-                       write) use ARYA_TEST_DSN or DATABASE_URL and SKIP
-                       when no database answers - `docker compose up -d
-                       postgres` before judging a green run.
+                       write) use ARYA_TEST_DSN and the demo-shop tests use
+                       ARYA_TEST_SHOP_DSN. Both SKIP when unset, and nothing
+                       falls back to DATABASE_URL or ARYA_SHOP_DSN: tests
+                       write rows. conftest.py sets placeholder settings, so
+                       a clean copy runs with no .env.local.
+                       .github/workflows/tests.yml runs everything, with a
+                       database, plus the frontend tests and build.
 frontend/src/
   App.jsx              owns every screen + the cross-screen state (cfg,
                        publishFor, nav stack). Build flow: home → start →
@@ -375,7 +379,7 @@ read by the worker at the start of every job. Shape (see any template):
                                             // memories + documents are scoped
                                             // to it. Template files keep their
                                             // template ids.
-  "template_id": "travel",                  // provenance (which template)
+  "template_id": "travel-concierge",        // provenance (which template)
   "name": "…", "description": "…", "icon": "🌍",
   "provider": "openai" | "groq" | "local" | "gemini",  // providers.py dispatches on this
   "stt":  { "model": "gpt-4o-mini-transcribe",      // openai path; curated list in
@@ -386,7 +390,7 @@ read by the worker at the start of every job. Shape (see any template):
   "llm":  { "model": "gpt-5.6-luna", "temperature": 0.4,     // temperature/reasoning_effort
             "max_response_tokens": 150 },                   // sent per-model (openai_models catalog).
                                                             // max_response_tokens: output cap, a runaway
-                                                            // guard on every provider (default 150, 0=off;
+                                                            // guard on every provider (default 1000, 0=off;
                                                             // floored to 400/500 on reasoning models -
                                                             // brevity itself comes from prompt_blocks.
                                                             // voice_rules' 25-word budget)
@@ -398,7 +402,7 @@ read by the worker at the start of every job. Shape (see any template):
     "vllm": { "stt_url": "", "stt_model": "",    // vLLM: all three overridable;
               "llm_url": "", "llm_model": "",    // llm has NO bundled fallback -
               "tts_url": "", "tts_model": "" },  // blank stt/tts url = bundled Speaches
-    "stt_model": "Systran/faster-whisper-small", // bundled Speaches STT model
+    "stt_model": "Systran/faster-whisper-base",  // bundled Speaches STT model
     "voice": "af_heart"                          // bundled Speaches/Kokoro voice
   },
   "gemini": {                                    // gemini path - its OWN group, not
@@ -938,7 +942,7 @@ grounding rules when RAG is on).
 - Worker: `docker compose logs -f agent-worker` - look for
   `agent '<name>' provider=…` per call, then turn metrics lines.
 - Frontend build: `cd frontend && npm run build` (docker build does this too).
-- Full flow: README's 5 steps, then per template: travel → ask something
+- Full flow: README's 6 steps, then per template: travel → ask something
   current (search tool should fire, visible in worker logs); booking → book
   a table (check_availability + create_booking round-trip); any agent with
   RAG on → upload a doc, wait for `ready`, ask about its contents.

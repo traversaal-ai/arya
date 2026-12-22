@@ -1,8 +1,8 @@
 """Visitor identity (signed widget tokens) and forgetting a person.
 
 Token and secret tests are pure. The purge test needs a database:
-ARYA_TEST_DSN, else DATABASE_URL (backend/.env.local, loaded when api is
-imported), skipped when neither answers. The public session tests drive
+ARYA_TEST_DSN, skipped when it is not set or does not answer. It writes
+rows, so it never falls back to DATABASE_URL. The public session tests drive
 the real route through FastAPI's TestClient with the deployment lookup,
 validation and the LiveKit room stubbed out, so what is under test is
 exactly the identity logic."""
@@ -90,7 +90,7 @@ def test_the_bridge_token_needs_a_value_on_both_sides(monkeypatch):
 
 
 def _dsn() -> str | None:
-    return os.environ.get("ARYA_TEST_DSN") or os.environ.get("DATABASE_URL")
+    return os.environ.get("ARYA_TEST_DSN")
 
 
 async def _reachable(dsn: str) -> bool:

@@ -17,10 +17,9 @@ cd demo
 python3 -m http.server 5500
 ```
 
-Open http://localhost:5500. The page itself needs no backend; the voice
-bubble appears once a valid key reaches the page (next section). The
-snippet shown ON the page is display-only teaching text; the loader that
-actually runs is injected from query params as described in section 3.
+Open http://localhost:5500. The page itself needs no backend; the button
+that opens the agent appears once the address carries a key (sections 2 and
+3). The script shown on the page is an example to copy.
 
 Always use `http://localhost:5500`, never `file:///...` (browsers only
 grant the microphone on secure contexts, and localhost counts) and never
@@ -29,31 +28,31 @@ grant the microphone on secure contexts, and localhost counts) and never
 ## 2. Get a key
 
 1. Stack up: `docker compose up -d`.
-2. In the builder, open the agent's **Share & embed** (Publish) screen and
-   publish it.
-3. Copy the `pk_...` public key. The key is restricted: it can only start
+2. In the builder, open the agent's **Publish & deploy** screen and press
+   **Publish this agent**.
+3. Copy the **Public key** (`pk_...`). The key is restricted: it can only start
    calls with this one agent, and it only works against the engine that
    minted it (a local key will not work on a deployed engine, and vice
    versa).
 
 ## 3. Embed on the demo site (no file editing)
 
-The demo page injects the loader from query params, so you never edit
-`demo/index.html` (the file also carries a default key from the last
-local demo; a `?key=` param always wins over it):
+The key and the colour come from the page's address, so there is no file to
+edit:
 
 ```
-http://localhost:5500/?key=pk_YOUR_KEY                        local stack
-http://localhost:5500/?key=pk_YOUR_KEY&engine=https://HOST    deployed engine
+http://localhost:5500/?key=pk_YOUR_KEY                        the agent
 http://localhost:5500/?key=pk_YOUR_KEY&accent=%23708090       custom color
 ```
 
-`engine` defaults to `http://localhost:8000`; `accent` takes a hex color
-(URL-encode the `#` as `%23`).
+`accent` takes a six-digit hex color (write the `#` as `%23`). The page loads
+the widget from `http://localhost:8000`. For a deployed engine, change
+`ENGINE` near the end of `demo/index.html`; it is not an address option, so a
+link to the page cannot load a script from somewhere else.
 
 ## 4. Embed on a real website (the one-line script tag)
 
-A customer pastes ONE line, copied from the builder's Share & embed
+A customer pastes ONE line, copied from the builder's Publish & deploy
 screen. It goes in the page's HTML, **just before the closing `</body>`
 tag**, on every page that should show the assistant:
 
@@ -75,13 +74,15 @@ tag**, on every page that should show the assistant:
 
 Why before `</body>`: the loader appends its launcher to `document.body`,
 so the body must exist; the `async` attribute keeps it from blocking the
-page. Head placement also works because the loader waits for the DOM, but
-end-of-body is the convention the builder's snippet uses.
+page. Do not put it in `<head>`: the script can run before the body exists,
+and then no launcher appears.
 
-The loader is self-contained (shadow DOM), roughly 3 KB, and never
-interferes with the host page's styles. If the key is invalid, revoked, or
-the origin is not allowed, the widget hides itself entirely rather than
-leaving a dead bubble.
+The loader is self-contained (shadow DOM), about 3 KB compressed, and never
+interferes with the host page's styles. The key is checked when the visitor
+opens the panel. If it is wrong or revoked, or the agent was removed, the
+panel says the assistant is unavailable. If the website is not on the allowed
+list, the browser refuses to show the panel's content. A failure that may
+pass, such as a lost connection, offers **Try again**.
 
 ## 5. Styling: accent color and other attributes
 
@@ -89,7 +90,7 @@ The script tag accepts optional `data-` attributes:
 
 | Attribute | Default | What it does |
 |---|---|---|
-| `data-arya-accent` | `#5a63d6` | Launcher and widget accent, any hex color |
+| `data-arya-accent` | `#6f9d82` | Launcher and widget accent, any hex color |
 | `data-arya-theme` | `light` | `dark` opts the panel into dark mode |
 | `data-arya-position` | `bottom-right` | Corner for the launcher |
 | `data-arya-z-index` | `2147483000` | Stacking order on busy pages |
@@ -106,8 +107,30 @@ Example matching a site's brand color:
 Pick the accent from the host site's own palette so the bubble reads as
 part of the brand (the `#8B5E4F` above is an example for a warm,
 earth-toned site). The demo page passes no accent at all: the loader's
-default is already the Arya indigo. To try another color there, use the
+default is already the Arya green. To try another color there, use the
 `?accent=` query param instead of an attribute.
+
+## 5a. Events and controls for the host page
+
+The loader sends events on `document`, so a page can log calls or react to
+them:
+
+| Event | `detail` | When |
+|---|---|---|
+| `arya:ready` | `{ agentName, theme }` | The panel has loaded |
+| `arya:conversationStarted` | `{ sessionId }` | A call has started |
+| `arya:conversationEnded` | `{ sessionId, reason }` | The call is over, once per call. `reason` is `user_ended`, `agent_ended` or `connection_lost` |
+| `arya:error` | `{ code, fatal }` | The panel could not load or a call could not start. `fatal: true` means trying again will not help |
+
+```js
+document.addEventListener("arya:conversationEnded", (e) => {
+  console.log("Call over:", e.detail.reason);
+});
+```
+
+`window.__aryaWidget` has `open()`, `close()`, `minimize()` and `toggle()`,
+for example to open the agent from your own button. `close()` during a call
+ends the call.
 
 ## 5b. What visitors see under an answer
 
@@ -137,8 +160,8 @@ the actual link. What appears under the bubble, top to bottom:
   direct link and nothing else.
 - **Document citations are never shown to visitors.** When the agent
   answers from uploaded documents, the file names and excerpts stay on the
-  server for embed and share-link calls; only the builder and History show
-  them. Visitors still hear the answer, they just do not see which internal
+  server for embed and share-link calls; only the builder and its Conversations
+  screen show them. Visitors still hear the answer, they just do not see which internal
   document it came from.
 
 **Turning the Sources line off:** open Publish & deploy for the agent and
@@ -152,7 +175,7 @@ section 5.
 
 ## 6. Allowed origins
 
-On the Share & embed screen, the deployment's **allowed websites** list
+On the Publish & deploy screen, the deployment's **allowed websites** list
 controls who may use the key:
 
 - Empty list: only pages on your own machine (`http://localhost`, any port)
@@ -164,7 +187,9 @@ controls who may use the key:
 
 | Symptom | Cause and fix |
 |---|---|
-| No bubble at all | Key invalid/revoked, origin not allowed, or the loader URL is unreachable. Open the `arya-widget.js` URL directly in the browser to check the engine. |
+| No bubble at all | The script's address is unreachable, or the tag is in `<head>`. Open the `arya-widget.js` URL directly in the browser to check the engine. |
+| The panel says the assistant is unavailable | The key is wrong or was rotated, or the agent was removed. Copy the script again from Publish & deploy. |
+| The panel shows a browser error or stays empty | The website is missing from Allowed websites. The browser console names `frame-ancestors`. |
 | Bubble appears, call fails | Stack not fully up (worker or LiveKit still starting) or the agent is missing a required key in the builder (the Preview screen lists problems). |
 | Mic permission never asked | Page opened via `file:///` or a non-localhost http origin. Serve over http on localhost, or https in production. |
 | Works locally, dead when deployed | The page still points at `localhost:8000` or still uses the local key. Deployed pages need the engine URL AND the engine-minted key, plus the real origin in allowed websites. |
