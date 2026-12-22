@@ -183,3 +183,31 @@ async def test_pressing_end_frees_the_slot_at_once(monkeypatch, public):
     else:
         await api.end_conversation(uuid.uuid4())
     assert "ended_at = COALESCE(ended_at, now())" in written[0]
+
+
+async def test_the_deployments_list_carries_the_warnings(monkeypatch):
+    row = {"id": "d1", "agent_id": "a1", "public_key": "pk_x", "status": "active",
+           "allowed_origins": "[]", "branding": "{}", "max_concurrent_sessions": 1,
+           "max_sessions_per_day": 1, "max_session_seconds": 1, "show_sources": True,
+           "sessions_started": 0, "created_at": None, "updated_at": None,
+           "sessions_today": 0, "sessions_open": 0, "sessions_total": 0,
+           "last_session_at": None}
+
+    class Pool:
+        async def fetch(self, *_a):
+            return [row]
+
+    async def get_pool(_dsn):
+        return Pool()
+
+    monkeypatch.setattr(api, "_dsn", lambda: "x")
+    monkeypatch.setattr(api.db, "get_pool", get_pool)
+    monkeypatch.setattr(api.config, "list_saved_agents", lambda: [
+        {"id": "a1", "name": "A"}, {"id": "a2", "name": "B"}, {"id": "a3", "name": "C"}])
+    monkeypatch.setattr(api.config, "load_saved_agent", lambda i: {
+        "id": i, "provider": "gemini" if i == "a3" else "openai"})
+    monkeypatch.setattr(api.config, "warnings",
+                        lambda cfg: ["ends"] if cfg["provider"] == "openai" else [])
+    out = await api.list_deployments(_request(headers={"host": "x"}))
+    assert out["deployments"][0]["warnings"] == ["ends"]
+    assert [a["warnings"] for a in out["unpublished"]] == [["ends"], []]

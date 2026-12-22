@@ -247,6 +247,29 @@ async def _seal_stored_secrets(pool) -> None:
             logger.info(f"encrypted {n} stored credential(s) in {table}")
 
 
+async def _log_upgrade_effects(pool) -> None:
+    """Two rules older installs did not have, and what they switched off."""
+    unlisted = await pool.fetch(
+        "SELECT agent_id FROM deployments WHERE status = 'active'"
+        " AND allowed_origins = '[]'::jsonb"
+    )
+    if unlisted:
+        logger.warning(
+            "published with no allowed websites, so no website can embed them"
+            " (only the share link and localhost work): "
+            + ", ".join(r["agent_id"] for r in unlisted)
+        )
+    untagged = await pool.fetchval(
+        "SELECT count(*) FROM knowledge_base WHERE agent_id IS NULL")
+    if untagged:
+        logger.warning(
+            f"{untagged} document(s) belong to no agent, so no agent searches"
+            " them any more. Upload each one again in Edit agent for the agent"
+            " that needs it, or once for every agent with POST"
+            " /api/knowledge-base/upload and agent_id=*, then delete the old one."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if not admin_auth.admin_token():
@@ -261,16 +284,7 @@ async def lifespan(app: FastAPI):
     if not minio.bucket_exists(S3["bucket"]):
         minio.make_bucket(S3["bucket"])
         logger.info(f"created bucket {S3['bucket']}")
-    unlisted = await pool.fetch(
-        "SELECT agent_id FROM deployments WHERE status = 'active'"
-        " AND allowed_origins = '[]'::jsonb"
-    )
-    if unlisted:
-        logger.warning(
-            "published with no allowed websites, so no website can embed them"
-            " (only the share link and localhost work): "
-            + ", ".join(r["agent_id"] for r in unlisted)
-        )
+    await _log_upgrade_effects(pool)
     worker = asyncio.create_task(ingestion_worker(pool))
     reaper = asyncio.create_task(session_reaper(pool))
     logger.info("ingestion worker + session reaper started")
@@ -422,6 +436,7 @@ async def setup_status():
         "keys": config.key_status(),
         "masked": config.masked_keys(),
         "problems": await _owner_problems(cfg),
+        "warnings": config.warnings(cfg),
         "limits": {
             "max_upload_mb": MAX_UPLOAD_MB,
             "max_docs_per_agent": MAX_DOCS_PER_AGENT,
@@ -875,7 +890,8 @@ async def put_active(req: ActiveReq):
     config.save_active(cfg)
     config.save_agent(cfg)  # keep the per-agent copy so it shows on Home
     problems = await _owner_problems(cfg)
-    return {"saved": True, "problems": problems, "config": cfg}
+    return {"saved": True, "problems": problems,
+            "warnings": config.warnings(cfg), "config": cfg}
 
 
 # ─── deployments: publish an agent for embedding ─────────────────────────────
@@ -941,7 +957,12 @@ def _deployment_out(row, request: Request) -> dict:
         "public_base_is_local": any(
             h in base for h in ("localhost", "127.0.0.1", "0.0.0.0")
         ),
+        "warnings": _agent_warnings(row["agent_id"]),
     }
+
+
+def _agent_warnings(agent_id: str) -> list[str]:
+    return config.warnings(config.load_saved_agent(agent_id) or {"provider": None})
 
 
 def _mint_pk() -> str:
@@ -1003,7 +1024,8 @@ async def list_deployments(request: Request):
         out.append(dep)
     # Whatever is left in `agents` is exactly the unpublished set, still in
     # list_saved_agents order (file mtime desc — same as Home shows).
-    return {"deployments": out, "unpublished": list(agents.values())}
+    return {"deployments": out, "unpublished": [
+        {**a, "warnings": _agent_warnings(a["id"])} for a in agents.values()]}
 
 
 @api.get("/agents/{agent_id}/deployment")

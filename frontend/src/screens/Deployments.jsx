@@ -11,6 +11,7 @@ import {
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
 import { IndustryIcon } from "../components/AppIcons.jsx";
+import { endingSoon, noWebsites } from "../deploymentWarnings.js";
 import { useFocusTrap } from "../focus.js";
 import { safeHref } from "../safeHref.js";
 
@@ -233,6 +234,15 @@ export default function Deployments({ onBack, onOpen }) {
       {err && <ErrorNote message={err} onRetry={load} />}
       {!data && !err && <div className="spin" />}
 
+      {endingSoon(deployments, unpublished).map((w) => (
+        <div className="note warn" role="alert" key={w.text} style={{ marginBottom: 14 }}>
+          {w.text}
+          <div style={{ marginTop: 6 }}>
+            <b>Affected agents:</b> {w.agents.join(", ")}
+          </div>
+        </div>
+      ))}
+
       {data && (
         <p className="hint" role="status">
           {remote
@@ -328,6 +338,15 @@ export default function Deployments({ onBack, onOpen }) {
                     exist. Whitelisting happens on Manage (Share & embed),
                     and local rows never show domains at all — a localhost
                     allowlist protects nothing. */}
+                {noWebsites(d) && (
+                  <span className="dep-origins">
+                    <span className="note warn" role="alert">
+                      <b>No website can show this agent.</b> It has no allowed
+                      websites, so only its share link works. Open Manage and
+                      add the address of every site it is on.
+                    </span>
+                  </span>
+                )}
                 {!d.public_base_is_local && d.allowed_origins.length > 0 && (
                   <span className="dep-origins">
                     {d.allowed_origins.map((o) => (

@@ -37,3 +37,25 @@ def test_an_agent_with_no_id_sees_only_what_is_shared(qd):
 def test_the_shared_tag_can_never_be_an_agent():
     import config
     assert not config.valid_agent_id(rag.SHARED)
+
+
+async def test_startup_says_which_documents_are_no_longer_searched(caplog):
+    import api
+
+    class Pool:
+        untagged = 3
+
+        async def fetch(self, *_a):
+            return []
+
+        async def fetchval(self, sql):
+            assert "agent_id IS NULL" in sql
+            return self.untagged
+
+    pool = Pool()
+    await api._log_upgrade_effects(pool)
+    assert "3 document(s) belong to no agent" in caplog.text and "agent_id=*" in caplog.text
+    caplog.clear()
+    pool.untagged = 0
+    await api._log_upgrade_effects(pool)
+    assert not caplog.text

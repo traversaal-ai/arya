@@ -229,6 +229,12 @@ def session(monkeypatch):
     return post, started
 
 
+def test_a_visitor_never_sees_the_owners_warnings(session, monkeypatch):
+    monkeypatch.setattr(api.config, "warnings", lambda *_a: 1 / 0)  # not even asked
+    post, _ = session
+    assert "warnings" not in post({})
+
+
 def test_a_new_visitor_gets_a_token_and_keeps_it(session):
     post, started = session
     first = post({})

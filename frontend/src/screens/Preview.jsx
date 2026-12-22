@@ -65,6 +65,7 @@ export default function Preview({
   onPublish,
 }) {
   const [problems, setProblems] = useState([]);
+  const [warnings, setWarnings] = useState([]); // a known day ahead; blocks nothing
   const [saving, setSaving] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -90,6 +91,7 @@ export default function Preview({
     return putActive({ config: cfg })
       .then((res) => {
         setProblems(res.problems || []);
+        setWarnings(res.warnings || []);
         onUpdate(res.config);
       })
       .catch((e) => setErr(`Couldn't save this agent: ${e.message}`))
@@ -443,6 +445,11 @@ export default function Preview({
           </div>
         </div>
       )}
+      {warnings.map((w) => (
+        <div className="note warn" style={{ marginTop: 16 }} role="alert" key={w}>
+          {w}
+        </div>
+      ))}
       {err && <ErrorNote message={err} onRetry={commit} busy={saving} />}
 
       {/* Saving on mount disables Test with no visible reason otherwise —
