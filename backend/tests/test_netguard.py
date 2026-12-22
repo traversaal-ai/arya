@@ -16,7 +16,8 @@ import website
     "127.0.0.1", "10.0.0.5", "172.16.1.1", "192.168.1.1", "169.254.169.254",
     "0.0.0.0", "100.64.0.1", "224.0.0.1", "::1", "fe80::1", "fd00:ec2::254",
     "fc00::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe",
-    "2002:7f00:1::",
+    "2002:7f00:1::", "::", "::127.0.0.1", "::10.0.0.5", "64:ff9b:1::7f00:1",
+    "64:ff9b:1::808:808", "168.63.129.16", "::ffff:168.63.129.16",
 ])
 def test_private_addresses_are_not_public(address):
     assert not netguard.allowed(address, public_only=True)
@@ -31,7 +32,8 @@ def test_a_model_server_may_be_private_but_metadata_never():
     for address in ("127.0.0.1", "192.168.1.20", "::1", "172.17.0.1"):
         assert netguard.allowed(address, public_only=False)
     for address in ("169.254.169.254", "::ffff:169.254.169.254", "fd00:ec2::254",
-                    "100.100.100.200", "fe80::1"):
+                    "100.100.100.200", "fe80::1", "168.63.129.16",
+                    "::169.254.169.254", "64:ff9b:1::a9fe:a9fe"):
         assert not netguard.allowed(address, public_only=False)
 
 

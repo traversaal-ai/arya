@@ -21,12 +21,20 @@ import socket
 
 import httpx
 
-# Metadata services that sit outside the link-local ranges.
+# Metadata and platform services that sit outside the link-local ranges.
 _METADATA = {
     ipaddress.ip_address("fd00:ec2::254"),    # AWS over IPv6
     ipaddress.ip_address("100.100.100.200"),  # Alibaba Cloud
+    ipaddress.ip_address("168.63.129.16"),    # Azure, a public-looking address
 }
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# IPv6 ranges whose last 32 bits are an IPv4 address.
+_EMBEDS_IPV4 = (
+    ipaddress.ip_network("64:ff9b::/96"),   # NAT64
+    ipaddress.ip_network("::/96"),          # IPv4-compatible, deprecated
+)
+# NAT64 for private use: where it leads is the operator's network, and the
+# position of the IPv4 address inside it is not fixed.
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 
 
 class BlockedAddressError(httpx.ConnectError):
@@ -40,7 +48,7 @@ def _unwrap(ip):
             return ip.ipv4_mapped
         if ip.sixtofour:
             return ip.sixtofour
-        if ip in _NAT64:
+        if any(ip in net for net in _EMBEDS_IPV4) and int(ip) > 1:  # not :: or ::1
             return ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
     return ip
 
@@ -48,6 +56,8 @@ def _unwrap(ip):
 def allowed(address: str, public_only: bool) -> bool:
     ip = _unwrap(ipaddress.ip_address(address.split("%", 1)[0]))
     if ip.is_link_local or ip.is_multicast or ip in _METADATA:
+        return False
+    if ip.version == 6 and ip in _NAT64_LOCAL:
         return False
     return ip.is_global if public_only else True
 
