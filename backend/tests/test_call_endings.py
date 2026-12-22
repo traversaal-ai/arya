@@ -40,6 +40,9 @@ class FakeSession(rtc.EventEmitter):
     async def start(self, **_):
         pass
 
+    async def interrupt(self, **_):
+        pass
+
     def say(self, text, **_):
         self.said.append((self._clock.t, text))
         done = asyncio.get_running_loop().create_future()
@@ -186,7 +189,8 @@ async def test_the_time_limit_ends_a_quiet_call(monkeypatch, tmp_path):
     assert out.closed_at is not None and out.closed_at >= 100
     # Before the silence timeout would have done it.
     assert out.closed_at < 600
-    assert BYE in [text for _, text in out.said]
+    # The caller hears a closing line first. Its wording is the app's own.
+    assert len(out.said) == 2 and out.said[1][0] >= 100
     assert out.saved["ended_reason"] == "time_limit"
 
 
