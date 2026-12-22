@@ -304,13 +304,17 @@ def save_active(cfg: dict) -> None:
 
 # ─── saved agents (one JSON per created agent, under data/agents/) ──────────
 
-_ID_RE = re.compile(r"^[\w][\w.-]*$")  # also blocks path traversal in ids
+_ID_RE = re.compile(r"^[\w][\w.-]*\Z")  # also blocks path traversal in ids
 
 
 def _agent_path(agent_id: str) -> pathlib.Path | None:
     if not agent_id or not _ID_RE.match(agent_id):
         return None
     return AGENTS_DIR / f"{agent_id}.json"
+
+
+def valid_agent_id(agent_id: str) -> bool:
+    return _agent_path(agent_id) is not None and len(agent_id) <= 100
 
 
 def save_agent(cfg: dict) -> None:

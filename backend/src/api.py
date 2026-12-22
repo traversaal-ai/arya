@@ -1632,62 +1632,97 @@ async def export_agent(agent_id: str, include_docs: bool = True):
     )
 
 
-@api.post("/agents/import")
-async def import_agent(file: UploadFile = File(...)):
-    """Idempotent by agent id (re-push = update). Docs are re-ingested
-    through the normal pipeline; same-name docs already on this instance
-    are skipped so re-pushes don't duplicate the knowledge base."""
-    data = await file.read()
+def _read_export(data: bytes) -> tuple[dict, list[dict]]:
+    """An export zip as (config, documents), held to the limits an upload
+    has. Sizes are read from the zip's index before anything is unpacked."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
+        sizes = {i.filename: i.file_size for i in zf.infolist()}
+        if max(sizes.get(n, 0) for n in ("agent.json", "manifest.json")) > 2_000_000:
+            raise ValueError("oversized")
         cfg = json.loads(zf.read("agent.json"))
+        listed = (json.loads(zf.read("manifest.json")).get("docs") or []
+                  if "manifest.json" in sizes else [])
+        agent_id = cfg.get("id") or ""
     except Exception:
-        raise HTTPException(400, "not a valid agent export zip")
-    agent_id = cfg.get("id") or ""
+        raise HTTPException(400, "not a valid agent export zip") from None
     if not agent_id:
         raise HTTPException(400, "agent.json has no id")
+    if not isinstance(agent_id, str) or not config.valid_agent_id(agent_id):
+        raise HTTPException(400, "agent.json has an id that cannot be used")
+    docs: dict[str, dict] = {}
+    for d in listed:
+        name = d.get("filename") if isinstance(d, dict) else None
+        if not name or f"docs/{name}" not in sizes:
+            continue
+        if not isinstance(name, str) or re.search(r"[/\\\x00-\x1f]", name):
+            raise HTTPException(400, f"unusable document name {name!r}")
+        _check_format(name)
+        _check_size(sizes[f"docs/{name}"], name)
+        docs[name] = d
+    return cfg, [
+        {"filename": n, "content_type": d.get("content_type"), "read":
+         (lambda n=n: zf.read(f"docs/{n}"))} for n, d in docs.items()
+    ]
+
+
+@api.post("/agents/import")
+async def import_agent(file: UploadFile = File(...), replace: bool = False):
+    """Create an agent from an export, or with replace=1 update the one
+    already here under that id (what a push from a builder does). Everything
+    is checked before anything is saved. Docs are re-ingested through the
+    normal pipeline; same-name docs already on this instance are skipped so
+    re-pushes don't duplicate the knowledge base."""
+    limit_mb = MAX_UPLOAD_MB * MAX_DOCS_PER_AGENT + 5
+    if (file.size or 0) > limit_mb * 1024 * 1024:
+        raise HTTPException(413, f"the export is larger than {limit_mb} MB")
+    cfg, docs = await asyncio.to_thread(_read_export, await file.read())
+    agent_id = cfg["id"]
+    prev = config.load_saved_agent(agent_id)
+    if prev and not replace:
+        raise HTTPException(
+            409, f"agent '{agent_id}' already exists here. Send replace=1 to"
+            " update it (a builder on the current version does this when it"
+            " deploys to an engine).",
+        )
+    pool = await db.get_pool(_dsn())
+    here = await pool.fetch(
+        "SELECT filename, status FROM knowledge_base WHERE agent_id = $1", agent_id
+    )
+    existing = {r["filename"] for r in here}
+    new = [d for d in docs if d["filename"] not in existing]
+    kept = sum(1 for r in here if r["status"] != "failed")
+    if new and kept + len(new) > MAX_DOCS_PER_AGENT:
+        raise HTTPException(
+            400, f"this agent would have {kept + len(new)} documents and the"
+            f" limit is {MAX_DOCS_PER_AGENT}. Delete some first.",
+        )
     # An export carries no connectors (they hold credentials), but THIS
     # machine may have had some attached to the agent since the last push,
     # through PUT /agents/{id}/connectors. Seen live: a re-push to switch
     # the model silently detached the shop database on the engine, and the
     # agent went back to asking for an email. What was attached here stays
     # attached; the push updates the agent, not what it reaches.
-    prev = config.load_saved_agent(agent_id)
     if prev and prev.get("connectors") and not cfg.get("connectors"):
         cfg["connectors"] = prev["connectors"]
     config.save_agent(cfg)
-    pool = await db.get_pool(_dsn())
-    existing = {
-        r["filename"] for r in await pool.fetch(
-            "SELECT filename FROM knowledge_base WHERE agent_id = $1", agent_id
-        )
-    }
-    manifest = json.loads(zf.read("manifest.json")) if "manifest.json" in zf.namelist() else {"docs": []}
-    ingested, skipped = 0, 0
-    for d in manifest.get("docs", []):
-        name = d.get("filename", "")
-        if not name or f"docs/{name}" not in zf.namelist():
-            continue
-        if name in existing:
-            skipped += 1
-            continue
-        blob = zf.read(f"docs/{name}")
+    for d in new:
+        name, blob = d["filename"], await asyncio.to_thread(d["read"])
         doc_id = uuid.uuid4()
         key = f"{doc_id}/{name}"
         minio.put_object(
             S3["bucket"], key, io.BytesIO(blob), len(blob),
-            content_type=d.get("content_type") or "application/octet-stream",
+            content_type=d["content_type"] or "application/octet-stream",
         )
         await pool.execute(
             "INSERT INTO knowledge_base (id, filename, content_type,"
             " size_bytes, object_key, status, agent_id, embedding_profile,"
             " progress) VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,0)",
-            doc_id, name, d.get("content_type"), len(blob), key, agent_id,
+            doc_id, name, d["content_type"], len(blob), key, agent_id,
             config.embedding_profile(cfg, config.load_keys())["name"],
         )
-        ingested += 1
-    return {"agent_id": agent_id, "imported": True,
-            "docs_ingesting": ingested, "docs_skipped": skipped}
+    return {"agent_id": agent_id, "imported": True, "replaced": bool(prev),
+            "docs_ingesting": len(new), "docs_skipped": len(docs) - len(new)}
 
 
 class PushReq(BaseModel):
@@ -1778,7 +1813,7 @@ async def push_agent(agent_id: str, req: PushReq):
     hdrs = {"X-Arya-Admin-Token": token}
     async with httpx.AsyncClient(timeout=120.0) as client:
         r = await client.post(
-            f"{base}/api/agents/import", headers=hdrs,
+            f"{base}/api/agents/import", headers=hdrs, params={"replace": "1"},
             files={"file": (f"{agent_id}.zip", export.body, "application/zip")},
         )
         if r.status_code != 200:

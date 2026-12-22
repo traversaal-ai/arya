@@ -101,7 +101,8 @@ backend/
                        frame-ancestors from the allowlist (an empty one
                        means localhost pages only, never any site), /agents/{id}/push
                        exports an agent to an engine (import → publish →
-                       allowlist), /engines/* relay to SAVED engines with the
+                       allowlist; import keeps the upload limits and only
+                       replaces an existing agent with replace=1), /engines/* relay to SAVED engines with the
                        stored admin token so it never reaches the browser,
                        and /insights/summary aggregates calls, latency,
                        endings and eval scores. Revoked deployments read as
