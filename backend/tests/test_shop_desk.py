@@ -365,7 +365,7 @@ async def test_a_return_is_written_once_and_then_refused(shop):
     await fns["find_orders"](None)
     said = []
     call = types.SimpleNamespace(session=types.SimpleNamespace(
-        history=types.SimpleNamespace(items=said)))
+        current_agent=types.SimpleNamespace(chat_ctx=types.SimpleNamespace(items=said))))
     ask = {"reason": "test: door hinge cracked", "item": "the top load washer",
            "note": "Photo shows a crack along the door hinge."}
     first = await fns["start_return"](call, **ask)

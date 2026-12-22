@@ -126,8 +126,13 @@ backend/
                        to any new httpx client of that kind.
     write_gate.py      a write tool runs only on its second identical call,
                        after the agent spoke and the caller then answered.
-                       Wraps every connector write tool (and a router's
-                       execute tool, by slug) in connectors._gate_writes and
+                       The answer is read from the agent's chat_ctx: typed
+                       and photo turns never reach session.history, so test
+                       through the worker's handlers, not session.run().
+                       Wraps every connector tool that is not clearly a read
+                       (connectors.needs_answer; readOnlyHint, stored by the
+                       probe as `read_only`, or a read verb in the name; and
+                       a router's execute tool, by slug) and
                        the order desk's start_return. A new native tool that
                        changes a real system must go through it too;
                        tools.as_data() marks text from documents and the web.
@@ -470,7 +475,10 @@ The same file holds `google_oauth_client_id` / `google_oauth_client_secret`
 sign-in grants) live in the Postgres `connections` table. All of it
 (keys.json, engines.json, `connections.secret`, `channels.secret`) is
 encrypted with `ARYA_SECRET_KEY` by `secretbox.py`: read and write those only
-through that module, and never filter on `secret` in SQL. Older plaintext
+through that module, and never filter on `secret` in SQL. A list or a call
+reads the column with `column_or_none`, so one unreadable row shows as signed
+out instead of failing the request; whoever saves then leaves the column alone
+unless new credentials came in. Older plaintext
 values still open and are sealed at api startup. `GET /api/agents/{id}/export` strips `connectors` from the
 zip. Keep it that way: configs are shareable, keys are not.
 
@@ -531,7 +539,8 @@ the registry of TYPES: id, label, `auth` (none | bearer | api_key | oauth),
 this entry's `path`, "fixed" = the entry's own
 `url`, e.g. Google's hosted Calendar MCP server), `transport`,
 `write_tools` (unchecked by default, "writes" badge, held
-until the caller answers, see write_gate.py), a `prompt_block` appended to the system prompt
+until the caller answers, see write_gate.py; for a sidecar this list must be
+complete, because everything outside it runs without asking), a `prompt_block` appended to the system prompt
 for every LIVE connector on a call ({name}, {purpose}, {account}), and
 `docs_hint`. A hosted vendor server with bearer auth is a catalog entry
 and nothing else. (2) The `connections` table is the user's INSTANCES,

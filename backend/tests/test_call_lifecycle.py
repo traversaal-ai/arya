@@ -10,8 +10,9 @@ import uuid
 
 import pytest
 from livekit import rtc
-from livekit.agents import AgentSession, llm
+from livekit.agents import AgentSession, function_tool, llm
 from test_call_failure import FakeLLM, FakeTTS, Speaker
+from test_write_gate import _Scripted
 
 import agent
 import call_failure
@@ -21,6 +22,7 @@ import connectors
 import db
 import memory as memory_mod
 import providers
+import write_gate
 
 CONV = str(uuid.uuid4())
 
@@ -69,6 +71,9 @@ class Room:
             return fn
         return deco
 
+    def register_byte_stream_handler(self, topic, handler):
+        self.handlers[topic] = handler
+
     async def send_text(self, text, *, topic, attributes=None):
         if topic == "lk.transcription":
             self.shown.append(text)
@@ -110,7 +115,8 @@ class Ctx:
 
 
 class LocalSession(AgentSession):
-    async def start(self, agent, **_room):
+    async def start(self, agent, **room):
+        self.room_options = room
         return await super().start(agent)
 
 
@@ -368,3 +374,59 @@ async def test_scoring_never_outlives_its_budget_and_leaves_a_record(world, monk
     assert last["partial"] is True and last["turns_total"] == 12
     assert "error" not in last
     await world.sessions[0].aclose()
+
+
+# ── a typed message or a photo is an answer too ──────────────────────────
+
+
+async def _until(ready):
+    for _ in range(300):
+        if ready():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the turn did not finish")
+
+
+@pytest.mark.parametrize("how", ["typed", "photo"])
+async def test_the_caller_can_confirm_without_speaking(world, monkeypatch, how):
+    """Through the worker's own handlers: these turns never reach
+    session.history, so session.run() would prove nothing here."""
+    monkeypatch.setattr(write_gate, "TRANSCRIPT_GRACE_S", 0.1)
+    done = []
+
+    async def book(raw_arguments: dict):
+        done.append(raw_arguments)
+        return "done"
+
+    tool = function_tool(book, raw_schema={
+        "name": "book_table", "description": "d",
+        "parameters": {"type": "object", "properties": {"date": {}}}})
+    conn = {"row": {"tools": []}, "entry": {}, "toolset": types.SimpleNamespace(tools=[tool])}
+    connectors._gate_writes(conn, write_gate.Gate())
+    call = [("book_table", '{"date": "2026-12-24"}')]
+    world.llm = _Scripted([call, "Shall I book it?", call, "Booked."])
+    ctx = Ctx(**({"channel": "whatsapp"} if how == "photo" else {}))
+    await agent.my_agent(ctx)
+    s = world.sessions[0]
+    await s.current_agent.update_tools(conn["toolset"]._tools)
+
+    async def say(text):
+        left = len(world.llm.script) - 2  # one tool call, one sentence
+        if how == "typed":
+            await s.room_options["room_input_options"].text_input_cb(
+                s, types.SimpleNamespace(text=text))
+        else:
+            class Photo:
+                info = types.SimpleNamespace(attributes={"caption": text})
+
+                async def __aiter__(self):
+                    yield b"jpeg"
+
+            ctx.room.handlers["arya.attachments"](Photo(), "customer")
+        await _until(lambda: len(world.llm.script) == left and s.agent_state == "listening")
+
+    await say("book a table for the 24th")
+    assert done == []
+    await say("yes please")
+    assert done == [{"date": "2026-12-24"}]
+    await s.aclose()

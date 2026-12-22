@@ -7,6 +7,7 @@ Run from backend/:  uv run uvicorn api:app --app-dir src --port 8000
 """
 
 import asyncio
+import contextlib
 import base64
 import datetime
 import hashlib
@@ -246,6 +247,29 @@ async def _seal_stored_secrets(pool) -> None:
             logger.info(f"encrypted {n} stored credential(s) in {table}")
 
 
+async def _log_upgrade_effects(pool) -> None:
+    """Two rules older installs did not have, and what they switched off."""
+    unlisted = await pool.fetch(
+        "SELECT agent_id FROM deployments WHERE status = 'active'"
+        " AND allowed_origins = '[]'::jsonb"
+    )
+    if unlisted:
+        logger.warning(
+            "published with no allowed websites, so no website can embed them"
+            " (only the share link and localhost work): "
+            + ", ".join(r["agent_id"] for r in unlisted)
+        )
+    untagged = await pool.fetchval(
+        "SELECT count(*) FROM knowledge_base WHERE agent_id IS NULL")
+    if untagged:
+        logger.warning(
+            f"{untagged} document(s) belong to no agent, so no agent searches"
+            " them any more. Upload each one again in Edit agent for the agent"
+            " that needs it, or once for every agent with POST"
+            " /api/knowledge-base/upload and agent_id=*, then delete the old one."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if not admin_auth.admin_token():
@@ -260,16 +284,7 @@ async def lifespan(app: FastAPI):
     if not minio.bucket_exists(S3["bucket"]):
         minio.make_bucket(S3["bucket"])
         logger.info(f"created bucket {S3['bucket']}")
-    unlisted = await pool.fetch(
-        "SELECT agent_id FROM deployments WHERE status = 'active'"
-        " AND allowed_origins = '[]'::jsonb"
-    )
-    if unlisted:
-        logger.warning(
-            "published with no allowed websites, so no website can embed them"
-            " (only the share link and localhost work): "
-            + ", ".join(r["agent_id"] for r in unlisted)
-        )
+    await _log_upgrade_effects(pool)
     worker = asyncio.create_task(ingestion_worker(pool))
     reaper = asyncio.create_task(session_reaper(pool))
     logger.info("ingestion worker + session reaper started")
@@ -421,6 +436,7 @@ async def setup_status():
         "keys": config.key_status(),
         "masked": config.masked_keys(),
         "problems": await _owner_problems(cfg),
+        "warnings": config.warnings(cfg),
         "limits": {
             "max_upload_mb": MAX_UPLOAD_MB,
             "max_docs_per_agent": MAX_DOCS_PER_AGENT,
@@ -874,7 +890,8 @@ async def put_active(req: ActiveReq):
     config.save_active(cfg)
     config.save_agent(cfg)  # keep the per-agent copy so it shows on Home
     problems = await _owner_problems(cfg)
-    return {"saved": True, "problems": problems, "config": cfg}
+    return {"saved": True, "problems": problems,
+            "warnings": config.warnings(cfg), "config": cfg}
 
 
 # ─── deployments: publish an agent for embedding ─────────────────────────────
@@ -940,7 +957,12 @@ def _deployment_out(row, request: Request) -> dict:
         "public_base_is_local": any(
             h in base for h in ("localhost", "127.0.0.1", "0.0.0.0")
         ),
+        "warnings": _agent_warnings(row["agent_id"]),
     }
+
+
+def _agent_warnings(agent_id: str) -> list[str]:
+    return config.warnings(config.load_saved_agent(agent_id) or {"provider": None})
 
 
 def _mint_pk() -> str:
@@ -1002,7 +1024,8 @@ async def list_deployments(request: Request):
         out.append(dep)
     # Whatever is left in `agents` is exactly the unpublished set, still in
     # list_saved_agents order (file mtime desc — same as Home shows).
-    return {"deployments": out, "unpublished": list(agents.values())}
+    return {"deployments": out, "unpublished": [
+        {**a, "warnings": _agent_warnings(a["id"])} for a in agents.values()]}
 
 
 @api.get("/agents/{agent_id}/deployment")
@@ -1324,11 +1347,20 @@ def _agent_vision(row) -> bool:
     return bool(cfg and config.vision_capable(cfg))
 
 
+SIGNED_OUT_CHANNEL = (
+    "this number's saved credentials cannot be read, because ARYA_SECRET_KEY"
+    " is not the one they were saved with. Put the original key back in .env,"
+    " or disconnect the number and connect it again."
+)
+
+
 def _channel_out(row, request: Request) -> dict:
     cfg = row["config"] if isinstance(row["config"], dict) else json.loads(
         row["config"] or "{}"
     )
-    secret = secretbox.from_column(row["secret"]) or {}
+    secret = secretbox.column_or_none(row["secret"], f"channel {row['id']}")
+    signed_out = secret is None
+    secret = secret or {}
     merged = {**CHANNEL_DEFAULTS, **cfg}
     return {
         "id": row["id"],
@@ -1359,6 +1391,8 @@ def _channel_out(row, request: Request) -> dict:
         "subscribe_error": merged.get("subscribe_error"),
         "app_id": merged.get("app_id"),
         "agent_vision": _agent_vision(row),
+        # The stored credentials cannot be decrypted (ARYA_SECRET_KEY).
+        "signed_out": signed_out,
         # Credentials never leave in full. The verify token does: the
         # operator has to paste it into Meta's console, and it is only a
         # shared handshake string, not an authority over anything.
@@ -1401,7 +1435,9 @@ def _channel_client(row) -> meta_wa.MetaClient:
     cfg = row["config"] if isinstance(row["config"], dict) else json.loads(
         row["config"] or "{}"
     )
-    secret = secretbox.from_column(row["secret"]) or {}
+    secret = secretbox.column_or_none(row["secret"], f"channel {row['id']}")
+    if secret is None:
+        raise HTTPException(409, SIGNED_OUT_CHANNEL)
     return meta_wa.MetaClient(
         cfg.get("phone_number_id", ""),
         secret.get("access_token", ""),
@@ -1544,7 +1580,12 @@ async def patch_channel(channel_id: str, req: ChannelPatch, request: Request):
     pool = await db.get_pool(_dsn())
     row = await _channel_or_404(pool, channel_id)
     cfg = json.loads(row["config"] or "{}")
-    secret = secretbox.from_column(row["secret"]) or {}
+    secret = secretbox.column_or_none(row["secret"], f"channel {channel_id}")
+    if secret is None and (req.app_secret or req.access_token):
+        # Half a pair would replace what the original key could still open.
+        if not (req.app_secret and req.access_token):
+            raise HTTPException(409, SIGNED_OUT_CHANNEL)
+        secret = {"verify_token": secrets.token_urlsafe(18)}
     for key in ("api_version", "idle_minutes", "images", "voice_reply",
                 "history_turns"):
         value = getattr(req, key)
@@ -1570,8 +1611,9 @@ async def patch_channel(channel_id: str, req: ChannelPatch, request: Request):
             await client.aclose()
     status = req.status or row["status"]
     await pool.execute(
-        "UPDATE channels SET status=$2, config=$3::jsonb, secret=$4::jsonb,"
-        " updated_at=now() WHERE id=$1",
+        # A secret that cannot be read and was not entered again stays as it is.
+        "UPDATE channels SET status=$2, config=$3::jsonb,"
+        " secret=COALESCE($4::jsonb, secret), updated_at=now() WHERE id=$1",
         channel_id, status, json.dumps(cfg), secretbox.to_column(secret),
     )
     return _channel_out(await _channel_or_404(pool, channel_id), request)
@@ -4841,9 +4883,17 @@ async def public_start_session(
     # and it proves itself with a token.
     bridge = visitors.is_bridge_request(request.headers.get("x-arya-bridge-token"))
     ip = _client_ip(request)
-    if not bridge and not (_ip_limiter.allow(ip) and _ip_hour_limiter.allow(ip)):
+    if not bridge and not _ip_limiter.allow(ip):
         raise HTTPException(
             429, "too many call attempts from this address, slow down"
+        )
+    if not bridge and not _ip_hour_limiter.allow(ip):
+        # Recorded, unlike the one above: a whole office can share an address,
+        # so the owner has to see it. The limit above keeps the lookups few.
+        with contextlib.suppress(HTTPException):  # a key that is not ours
+            await _record_refusal((await _resolve_pk(request))["id"], "rate_limited")
+        raise HTTPException(
+            429, "too many call attempts from this address, try again later"
         )
     dep = await _resolve_pk(request)
     if not _dep_limiter.allow(str(dep["id"])):

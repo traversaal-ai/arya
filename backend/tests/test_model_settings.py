@@ -244,6 +244,28 @@ def test_a_switched_off_voice_is_a_problem_not_a_silent_call(monkeypatch):
     assert "gpt-4o-mini-tts" in config.validate(cfg, KEYS)[0]
 
 
+DAY = datetime.date
+
+
+def test_the_owner_hears_about_a_switch_off_before_it_happens():
+    cfg = {"provider": "openai"}
+    voice, hearing = config.warnings(cfg, DAY(2026, 12, 22))
+    assert "'gpt-4o-mini-tts' on 6 January 2027" in voice and "Gemini" in voice
+    assert "26 February 2027" in hearing
+    # On the day it is a problem (start_problems), no longer a warning.
+    assert "gpt-4o-mini-tts" not in " ".join(config.warnings(cfg, DAY(2027, 1, 6)))
+    assert config.warnings({"provider": "gemini"}) == []
+    # A language model has a replacement and is switched by itself.
+    assert not any("gpt-4o'" in w for w in config.warnings(
+        cfg | {"llm": {"model": "gpt-4o"}}, DAY(2026, 12, 22)))
+
+
+def test_the_warning_blocks_nothing(monkeypatch):
+    monkeypatch.setattr(catalog, "openai_retired", lambda m, today=None: False)
+    assert config.warnings({"provider": "openai"})
+    assert config.validate({"provider": "openai"}, KEYS) == []
+
+
 # ── the judge ────────────────────────────────────────────────────────────
 
 

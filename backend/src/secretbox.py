@@ -35,7 +35,9 @@ class SecretKeyError(RuntimeError):
             " missing or is not the key it was saved with. Put the original"
             " ARYA_SECRET_KEY back in .env. If it is lost, delete"
             " backend/data/keys.json and backend/data/engines.json and"
-            " enter the credentials again."
+            " enter the credentials again, then sign in again on every"
+            " connection (Connectors), and disconnect and connect again every"
+            " WhatsApp number (Channels)."
         )
 
 
@@ -88,6 +90,17 @@ def from_column(value) -> dict | None:
     if isinstance(value, str):
         value = value if is_sealed(value) else json.loads(value)
     return _open(value) if is_sealed(value) else value
+
+
+def column_or_none(value, what: str) -> dict | None:
+    """from_column for a list or a call that must go on: a value that cannot
+    be read is signed out (None), with the reason in the log. Whoever saves
+    afterwards must not write the column unless new credentials came in."""
+    try:
+        return from_column(value) or {}
+    except (SecretKeyError, json.JSONDecodeError) as e:
+        logger.warning(f"{what}: credentials cannot be read, treated as signed out: {e}")
+        return None
 
 
 async def seal_table(pool, table: str) -> int:

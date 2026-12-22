@@ -36,6 +36,18 @@ in a document, an email or a web page cannot make the agent act by itself.
 The app cannot tell a yes from a no; that is still the agent's judgement.
 `ARYA_CONFIRM_ACTIONS=0` in `.env` switches it off.
 
+Which tools wait: every tool except those the server marks as read only and
+those whose name starts by saying so (`get_`, `list_`, `search_`, `find_` and
+the like, after an app name if there is one). So `order_status` on your own
+server waits until you mark it with `readOnlyHint` and press **Test** on the
+connection, which is when Arya reads the marks. Connections saved before this
+existed need one press of **Test** for the same reason.
+
+The first call is the read-back, so the caller is asked once. If you write
+your own instructions, do not add "get a yes before you call the tool": a yes
+given before the first call does not count, because nothing ties it to that
+action, and the agent would have to ask again.
+
 ## Connections are shared, attachment is per agent
 
 You connect a system once (Edit agent, Advanced settings, Connectors). That

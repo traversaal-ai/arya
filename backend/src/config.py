@@ -14,6 +14,7 @@ Infrastructure endpoints (Postgres, Qdrant, Ollama, S3, LiveKit) come from
 environment variables with docker-compose-friendly defaults.
 """
 
+import datetime
 import json
 import logging
 import os
@@ -604,6 +605,28 @@ def start_problems(cfg: dict, keys: dict) -> list[str]:
                 " agent."
             )
     return problems
+
+
+def warnings(cfg: dict, today: datetime.date | None = None) -> list[str]:
+    """What will stop this agent on a known day, for the owner's screens.
+    Never a reason to refuse anything, and not for a visitor: a new kind of
+    problem goes in start_problems or validate."""
+    if cfg.get("provider", "openai") != "openai":
+        return []
+    d = catalog.get("openai_defaults")
+    out = []
+    for stage, key, what in (("tts", "tts_model", "voice"),
+                             ("stt", "stt_model", "speech to text")):
+        model = (cfg.get(stage) or {}).get("model") or d[key]
+        ends, replacement = catalog.OPENAI_RETIRES.get(model, (None, None))
+        if ends and not replacement and not catalog.openai_retired(model, today):
+            out.append(
+                f"OpenAI switches off the {what} model '{model}' on"
+                f" {ends.day} {ends:%B %Y}. From that day this agent cannot take"
+                " calls. Before then, choose Gemini or the local voices in Edit"
+                " agent, then test it."
+            )
+    return out
 
 
 def _chunking_problems(rag_cfg: dict) -> list[str]:

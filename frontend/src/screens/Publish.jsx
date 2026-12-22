@@ -251,6 +251,12 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
 
       {err && <ErrorNote message={err} onRetry={load} />}
 
+      {(dep?.warnings || []).map((w) => (
+        <div className="note warn" role="alert" key={w} style={{ marginBottom: 18 }}>
+          {w}
+        </div>
+      ))}
+
       {notPublished && (
         <div className="note" style={{ marginBottom: 18 }}>
           {remoteMode ? (

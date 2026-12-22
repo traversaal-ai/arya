@@ -1,6 +1,7 @@
 """The limits on a published agent: which address they count, and which
 sessions hold a slot."""
 
+import pathlib
 import types
 import uuid
 
@@ -63,6 +64,31 @@ async def test_one_address_runs_out_and_the_bridge_does_not(monkeypatch):
     assert [await start() for _ in range(3)] == [401, 401, 429]
     assert await start(**{"X-Arya-Bridge-Token": "bridge"}) == 401
     assert await start(**{"X-Arya-Bridge-Token": "guess"}) == 429
+
+
+async def test_the_hourly_refusal_is_recorded_for_the_owner(monkeypatch):
+    monkeypatch.setattr(api, "_ip_limiter", api._SlidingLimiter(0))
+    monkeypatch.setattr(api, "_ip_hour_limiter", api._SlidingLimiter(1, 3600))
+    api._ip_hour_limiter.allow("203.0.113.9")
+    recorded = []
+
+    async def resolve(_request):
+        return {"id": "dep-1"}
+
+    async def record(dep_id, reason):
+        recorded.append((dep_id, reason))
+
+    monkeypatch.setattr(api, "_resolve_pk", resolve)
+    monkeypatch.setattr(api, "_record_refusal", record)
+    with pytest.raises(HTTPException) as e:
+        await api.public_start_session(_request())
+    assert e.value.status_code == 429 and recorded == [("dep-1", "rate_limited")]
+
+
+def test_compose_passes_the_public_limits_on():
+    compose = (pathlib.Path(__file__).parents[2] / "docker-compose.yml").read_text()
+    for name in ("PER_MIN", "PER_IP_PER_MIN", "PER_IP_PER_HOUR"):
+        assert f"PUBLIC_SESSION_RATE_{name}: ${{PUBLIC_SESSION_RATE_{name}:-" in compose
 
 
 class _Pool:
@@ -157,3 +183,31 @@ async def test_pressing_end_frees_the_slot_at_once(monkeypatch, public):
     else:
         await api.end_conversation(uuid.uuid4())
     assert "ended_at = COALESCE(ended_at, now())" in written[0]
+
+
+async def test_the_deployments_list_carries_the_warnings(monkeypatch):
+    row = {"id": "d1", "agent_id": "a1", "public_key": "pk_x", "status": "active",
+           "allowed_origins": "[]", "branding": "{}", "max_concurrent_sessions": 1,
+           "max_sessions_per_day": 1, "max_session_seconds": 1, "show_sources": True,
+           "sessions_started": 0, "created_at": None, "updated_at": None,
+           "sessions_today": 0, "sessions_open": 0, "sessions_total": 0,
+           "last_session_at": None}
+
+    class Pool:
+        async def fetch(self, *_a):
+            return [row]
+
+    async def get_pool(_dsn):
+        return Pool()
+
+    monkeypatch.setattr(api, "_dsn", lambda: "x")
+    monkeypatch.setattr(api.db, "get_pool", get_pool)
+    monkeypatch.setattr(api.config, "list_saved_agents", lambda: [
+        {"id": "a1", "name": "A"}, {"id": "a2", "name": "B"}, {"id": "a3", "name": "C"}])
+    monkeypatch.setattr(api.config, "load_saved_agent", lambda i: {
+        "id": i, "provider": "gemini" if i == "a3" else "openai"})
+    monkeypatch.setattr(api.config, "warnings",
+                        lambda cfg: ["ends"] if cfg["provider"] == "openai" else [])
+    out = await api.list_deployments(_request(headers={"host": "x"}))
+    assert out["deployments"][0]["warnings"] == ["ends"]
+    assert [a["warnings"] for a in out["unpublished"]] == [["ends"], []]
