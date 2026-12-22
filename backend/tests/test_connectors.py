@@ -405,7 +405,7 @@ def test_templates_never_name_their_own_tools_in_the_prompt():
     # call each, because eight prompts edited blind is eight ways to be
     # wrong at once. Remove a name from this set when its template is fixed:
     # the test tightens on its own and never lets a fixed one regress.
-    todo = {"admissions.json", "finance.json", "fitness.json",
+    todo = {"admissions.json", "fitness.json",
             "home-visits.json", "intake.json"}
 
     for path in sorted(_pathlib.Path("agents/templates").glob("*.json")):
