@@ -788,9 +788,11 @@ switch-back.
 
 **Scoping model (memory + documents)** - both are keyed to the agent's
 unique `id`. Documents: uploads carry `agent_id` (Postgres column + Qdrant
-chunk payload); retrieval filters `agent_id == <active> OR untagged` - an
-untagged doc (uploaded with no agent_id, e.g. via curl) is a **shared** doc
-visible to every agent. Memories: mem0 `agent_id` entity when
+chunk payload); retrieval filters `agent_id == <active> OR "*"`. A doc is
+shared with every agent only when uploaded with `agent_id=*` (API only, no
+UI for it); one uploaded with no agent_id is used by no agent. Until
+December 2026 untagged meant shared, so an install that relied on it has to
+upload those files again with `*`. Memories: mem0 `agent_id` entity when
 `memory.scope == "agent"` (the default; every template ships it). `"user"`
 shares memories across agents, but only for the same visitor id, and a
 widget or WhatsApp visitor gets a different id per agent, so it only takes

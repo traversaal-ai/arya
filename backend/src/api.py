@@ -4134,7 +4134,8 @@ async def _check_doc_limit(pool, agent_id: str | None) -> None:
         agent_id,
     )
     if n >= MAX_DOCS_PER_AGENT:
-        scope = "this agent" if agent_id else "the shared collection"
+        scope = {None: "the untagged collection",
+                 rag.SHARED: "the shared collection"}.get(agent_id, "this agent")
         raise HTTPException(
             400,
             f"{scope} already has {n} documents — the limit is"
@@ -4157,7 +4158,7 @@ def _check_format(filename: str) -> None:
 async def upload(file: UploadFile = File(...), agent_id: str | None = Form(None)):
     """Multipart file in -> stored in S3, ingestion queued immediately.
     The one-call path the UI uses. agent_id scopes the doc to one agent;
-    without it the doc is shared (visible to every agent)."""
+    agent_id=* shares it with every agent; without it no agent uses it."""
     _check_format(file.filename or "")
     pool = await db.get_pool(_dsn())
     await _reject_duplicate(pool, file.filename or "", agent_id)
@@ -4314,17 +4315,18 @@ async def ingest(doc_id: uuid.UUID):
 
 @api.get("/knowledge-base")
 async def list_docs(agent_id: str | None = None):
-    """All docs, or — with ?agent_id= — one agent's docs plus shared
-    (untagged) ones, mirroring what that agent can retrieve."""
+    """All docs, or — with ?agent_id= — one agent's docs plus shared ones,
+    mirroring what that agent can retrieve. A shared doc is listed with no
+    agent_id there, which is how the page knows to label it."""
     pool = await db.get_pool(_dsn())
     if agent_id:
         rows = await pool.fetch(
             "SELECT id, filename, status, progress, chunk_count, error, object_key,"
             " embedding_profile, agent_id, created_at, updated_at"
             " FROM knowledge_base"
-            " WHERE agent_id = $1 OR agent_id IS NULL"
+            " WHERE agent_id = $1 OR agent_id = $2"
             " ORDER BY created_at DESC",
-            agent_id,
+            agent_id, rag.SHARED,
         )
     else:
         rows = await pool.fetch(
@@ -4336,6 +4338,8 @@ async def list_docs(agent_id: str | None = None):
     for d in docs:
         d["id"] = str(d["id"])
         d.pop("object_key", None)
+        if agent_id and d["agent_id"] == rag.SHARED:
+            d["agent_id"] = None
         # The client polls while anything is still ingesting — served as a
         # boolean so the frontend never enumerates the status state machine.
         d["busy"] = d["status"] not in ("ready", "failed")

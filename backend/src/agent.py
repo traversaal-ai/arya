@@ -484,7 +484,7 @@ async def _retrieve(query: str, cfg: dict, keys: dict) -> list[dict]:
         prof["collection"],
         vector,
         cfg.get("rag", {}).get("top_k", 5),
-        cfg.get("id"),  # own docs + untagged shared docs
+        cfg.get("id"),  # own docs + docs shared with every agent
     )
 
 
