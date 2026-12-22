@@ -272,8 +272,12 @@ def normalize_tools(cfg: dict) -> dict:
 
 
 def load_template(template_id: str) -> dict | None:
-    path = TEMPLATES_DIR / f"{template_id}.json"
-    if not path.is_file():
+    # Matched against what is really in the folder, never joined onto a
+    # path: "../../data/keys" once returned the stored provider keys.
+    path = next(
+        (p for p in TEMPLATES_DIR.glob("*.json") if p.stem == template_id), None
+    )
+    if path is None:
         return None
     cfg = normalize_tools(json.loads(path.read_text()))
     # Templates store only their role-specific preamble; the shared voice
