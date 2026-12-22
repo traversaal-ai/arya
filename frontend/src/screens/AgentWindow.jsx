@@ -12,6 +12,7 @@ import Transcript from "../components/Transcript.jsx";
 import ChatInput from "../components/ChatInput.jsx";
 import Menu from "../components/Menu.jsx";
 import ThemeToggle from "../components/ThemeToggle.jsx";
+import MicNotice from "../call/MicNotice.jsx";
 import CallLayout, { DisabledInputRow } from "../call/CallLayout.jsx";
 import {
   CallButton,
@@ -173,6 +174,7 @@ function CallUI({ cfg, ended, lost, starting, startErr, onEnd, onStartCall, menu
                     Message didn't send. Check the conversation is still connected.
                   </div>
                 )}
+                <MicNotice />
                 <div className="input-row">
                   <ChatInput onSent={echoTyped} onFail={() => setSendErr(true)} onAck={ackTyped} />
                 </div>

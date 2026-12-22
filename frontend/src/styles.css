@@ -964,8 +964,20 @@ button.doc .doc-name { color: var(--green-ink); }
 /* ─── call input + voicebar ─── */
 .input-area { padding: 12px 26px 18px; border-top: 1px solid var(--line); }
 .input-row { display: flex; gap: 8px; align-items: center; }
+/* No microphone (blocked, missing or in use): one line above the text box. */
+.mic-note {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
 .chat-input {
   flex: 1;
+  min-width: 0; /* let the box shrink, or End call runs off a phone screen */
   border: 1px solid var(--field-line);
   border-radius: var(--r-pill);
   background: var(--field);

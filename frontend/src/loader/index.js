@@ -69,7 +69,7 @@
     .launcher svg { position: relative; z-index: 1; color: #111111;
       opacity: .8; filter: drop-shadow(0 1px 1px rgba(255,255,255,.5)); }
     @keyframes aryaspin { to { transform: rotate(360deg); } }
-    .wrap.mini .launcher { display: none; }
+    .wrap.mini .launcher, .wrap.dead .launcher { display: none; }
     .panel { position: fixed; bottom: 92px; ${side}: 20px;
       width: min(400px, calc(100vw - 32px));
       height: min(640px, calc(100vh - 120px));
@@ -93,6 +93,11 @@
     @media (max-width: 640px) {
       .panel.open { inset: 0; width: 100%; height: 100dvh; border-radius: 0;
         bottom: 0; ${side}: 0; }
+      /* The open panel fills a phone screen, so the launcher would sit on
+         top of its End button. Hidden only once the app has reported in:
+         from then on the app shows its own close button, and until then
+         the launcher is the visitor's only way out. */
+      .wrap.open.ready .launcher { display: none; }
     }
     .panel.mini { inset: auto; width: 232px; height: 84px;
       border-radius: 42px; bottom: 20px; ${side}: 20px; }
@@ -122,6 +127,7 @@
   let iframe = null;
   let mode = "closed"; // closed | open | mini
   let live = false; // tracked from widget:conversationStarted/Ended
+  let dead = false; // the key can never work here (widget:error, fatal)
 
   function postView(m) {
     if (iframe && iframe.contentWindow) {
@@ -134,6 +140,9 @@
 
   function setMode(next) {
     mode = next;
+    // A dead key must not leave a dead bubble: once the visitor has read
+    // the message and closed it, the widget is gone from the page.
+    if (dead && next === "closed") wrap.style.display = "none";
     if (next !== "closed" && !iframe) {
       // Lazy: a visitor who never clicks pays ~5 KB, not the React app.
       iframe = document.createElement("iframe");
@@ -161,6 +170,7 @@
       panel.classList.remove("mini");
       wrap.classList.remove("mini");
     }
+    wrap.classList.toggle("open", next === "open");
     btn.setAttribute("aria-expanded", String(next === "open"));
     btn.setAttribute(
       "aria-label",
@@ -192,9 +202,15 @@
     if (d.type === "widget:minimize") setMode("mini");
     if (d.type === "widget:restore") setMode("open");
     if (d.type === "widget:close") setMode("closed");
+    // Both mean the app has drawn a screen with its own close button.
+    if (d.type === "widget:ready" || d.type === "widget:error") {
+      wrap.classList.add("ready");
+    }
     if (d.type === "widget:error" && d.payload && d.payload.fatal) {
-      setMode("closed");
-      wrap.style.display = "none"; // dead key must not leave a dead bubble
+      // The panel stays open so the visitor can read why; closing it
+      // removes the widget (setMode).
+      dead = true;
+      wrap.classList.add("dead");
     }
   });
 
