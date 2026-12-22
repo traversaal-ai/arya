@@ -2746,11 +2746,15 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .band.green .section-h { color: #fff; margin-top: 0; }
 .band.green .label { color: #fff; }
 .band.green .hint, .band.green p.hint { color: var(--on-green-soft); }
+/* White in both themes, so the text on them is the light theme's too: --ink
+   and --hint turn pale in dark mode and vanished here. */
 .band.green .input, .band.green .select {
   background: #fff;
   border-color: transparent;
-  color: var(--ink);
+  color: #111;
+  color-scheme: light;
 }
+.band.green .input::placeholder { color: #5c5c5c; }
 .band.green .input:focus, .band.green .select:focus { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35); }
 .band.green .btn:not(.ghost):not(.danger) { background: var(--lime); color: var(--lime-ink); }
 .band.green .btn:not(.ghost):not(.danger):hover { background: #fff; color: var(--green-ink); }
