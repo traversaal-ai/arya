@@ -40,6 +40,7 @@ from livekit.agents import (
     stt as lk_stt,
 )
 
+import call_failure
 import catalog
 import config
 import connectors
@@ -1297,6 +1298,29 @@ async def my_agent(ctx: JobContext):
     # is deliberately not a claim about what happened.
     _end_reason = {"v": None}
 
+    # A failed model stage: apologise, then end the call rather than leave
+    # the caller in silence. Attached before session.start because the
+    # greeting is the first thing that can fail.
+    async def _show_line(text: str) -> None:
+        await call_failure.show_on_screen(ctx.room, text)
+        # Shown, not spoken, so the session never announces it: record it
+        # here or History would end one line before the call did.
+        _record_item(lk_llm.ChatMessage(role="assistant", content=[text]))
+
+    async def _end_room() -> None:
+        await ctx.api.room.delete_room(
+            lk_api.DeleteRoomRequest(room=ctx.room.name)
+        )
+
+    def _failure_lines() -> tuple[str, str]:
+        blocks = catalog.get("prompt_blocks")
+        return blocks["failure_retry"], blocks["failure_ended"]
+
+    guard = call_failure.CallGuard(
+        session, show=_show_line, end_room=_end_room, lines=_failure_lines,
+        on_ending=lambda: _end_reason.update(v="error"),
+    ).attach()
+
     @session.on("conversation_item_added")
     def _on_item_added(ev):
         _record_item(ev.item)
@@ -1317,6 +1341,7 @@ async def my_agent(ctx: JobContext):
         text = _without_excerpts(getattr(item, "text_content", None) or "")
         if role == "user":
             _activity["t"] = time.monotonic()
+            guard.caller_turn()
             _last_user["text"] = text
         # Memory: user turns only (each add is a Mem0-side LLM call),
         # capped per call via memory.max_writes_per_call.
@@ -1710,6 +1735,7 @@ async def my_agent(ctx: JobContext):
         greeting = config.render_vars((cfg.get("greeting") or "").strip(), cfg)
         if greeting:
             _greet["text"] = greeting
+            guard.greeting = greeting
             await session.say(greeting)
         else:
             await session.generate_reply(
@@ -1806,6 +1832,8 @@ async def my_agent(ctx: JobContext):
         warned = False
         while True:
             await asyncio.sleep(5)
+            if guard.ending:
+                return  # already being ended, with its own words
             idle = time.monotonic() - _activity["t"]
             if idle < max(10.0, inact_s - 30):
                 warned = False
@@ -1929,6 +1957,10 @@ async def my_agent(ctx: JobContext):
         except Exception:
             usage_json = []
         patch = {"usage": usage_json}
+        if guard.unresolved:
+            # The caller hung up, or the clock ran out, on a stage that had
+            # failed and not recovered: the failure is why the call ended.
+            _end_reason["v"] = "error"
         if _end_reason["v"]:
             # Only when a watchdog set it — never overwrite the API's
             # "user_ended" stamp with a null.

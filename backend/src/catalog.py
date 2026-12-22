@@ -438,6 +438,15 @@ You are interacting with the user via voice (they may also type), and must apply
         "inactivity_signoff":
             "I haven't heard from you, so I'll end the call now. "
             "Goodbye!",
+        # Spoken when a model stage fails (call_failure.py): once to ask the
+        # caller to repeat, then, if the next turn fails too, to end the
+        # call. Shown on screen when the voice is the part that failed.
+        "failure_retry":
+            "Sorry, something went wrong on my side. "
+            "Could you repeat that, please?",
+        "failure_ended":
+            "I'm sorry, I'm having a technical problem and can't carry on "
+            "right now. Please try again in a few minutes. Goodbye.",
         "local_role_label_rule":
             "\n\nNever begin your reply with a role label such as "
             "'assistant' or 'user'; start directly with your words.",
