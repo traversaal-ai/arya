@@ -9,6 +9,7 @@ Run from backend/:  uv run uvicorn api:app --app-dir src --port 8000
 import asyncio
 import datetime
 import io
+import ipaddress
 import json
 import logging
 import os
@@ -2996,6 +2997,48 @@ def _job_metadata(*, agent_id, conversation_id, user_id,
     })
 
 
+async def _free_dead_slots(pool, deployment) -> None:
+    """When a deployment looks full, ask LiveKit which of its open sessions
+    still have a person in them and close the rest. A session nobody joined,
+    or whose worker died, otherwise held its slot for 15 minutes, so three
+    abandoned starts locked a published agent."""
+    rows = await pool.fetch(
+        "SELECT id, room_name, started_at < now() - interval '30 seconds' AS settled"
+        " FROM conversations WHERE deployment_id = $1 AND ended_at IS NULL"
+        " AND started_at > now() - interval '15 minutes'",
+        deployment["id"],
+    )
+    if len(rows) < deployment["max_concurrent_sessions"]:
+        return
+    lkapi = _lk_client()
+    try:
+        for r in rows:
+            if not r["settled"]:  # still joining
+                continue
+            try:
+                found = await lkapi.room.list_participants(
+                    lk_api.ListParticipantsRequest(room=r["room_name"])
+                )
+                if any(p.kind != lk_api.ParticipantInfo.Kind.AGENT
+                       for p in found.participants):
+                    continue
+                await lkapi.room.delete_room(
+                    lk_api.DeleteRoomRequest(room=r["room_name"])
+                )
+            except lk_api.TwirpError as e:
+                if e.code != "not_found":
+                    raise
+            await pool.execute(
+                "UPDATE conversations SET ended_at = now()"
+                " WHERE id = $1 AND ended_at IS NULL", r["id"],
+            )
+    except Exception as e:
+        # Not knowing is not proof: the slots stay taken.
+        logger.warning(f"open sessions not checked: {e}")
+    finally:
+        await lkapi.aclose()
+
+
 async def _start_session(
     *, agent_cfg: dict, user_id: str | None, deployment=None,
     channel: str | None = None, external_user: str | None = None,
@@ -3034,6 +3077,7 @@ async def _start_session(
             conversation_id, room_name, row_meta,
         )
     else:
+        await _free_dead_slots(pool, deployment)
         # Quota check + insert must be ATOMIC per deployment (two racing
         # visitors would both pass a cap of 1). The open-now count is
         # time-windowed: ended_at can stay NULL after a crash, so a bare
@@ -3150,8 +3194,8 @@ async def start_conversation(req: ConversationReq | None = None):
 
 @api.post("/conversations/{conversation_id}/end")
 async def end_conversation(conversation_id: uuid.UUID):
-    """Delete the room -> participants disconnect -> the agent's shutdown
-    callback stamps ended_at."""
+    """Close the row and delete the room. The slot frees here and now; the
+    agent's shutdown callback later moves ended_at to its own clock."""
     pool = await db.get_pool(_dsn())
     row = await pool.fetchrow(
         "SELECT room_name FROM conversations WHERE id = $1", conversation_id
@@ -3163,7 +3207,7 @@ async def end_conversation(conversation_id: uuid.UUID):
     # merge (which only writes ended_reason when a watchdog fired) can
     # never race it away.
     await pool.execute(
-        "UPDATE conversations SET metadata ="
+        "UPDATE conversations SET ended_at = COALESCE(ended_at, now()), metadata ="
         " COALESCE(metadata, '{}'::jsonb) || '{\"ended_reason\":"
         " \"user_ended\"}'::jsonb WHERE id = $1",
         conversation_id,
@@ -4444,11 +4488,11 @@ _PUBLIC_AGENT_FIELDS = ("id", "name", "icon", "description", "greeting")
 
 
 async def _resolve_pk(request: Request):
-    """pk_ header/query → active deployment row, enforcing the origin
+    """pk_ header → active deployment row, enforcing the origin
     allowlist on the real request (preflights can't carry the key; the
     browser discards a disallowed response anyway). No Origin header
     (curl, server-to-server) passes — the key itself is the credential."""
-    pk = request.headers.get("x-arya-key") or request.query_params.get("key") or ""
+    pk = request.headers.get("x-arya-key") or ""
     if not (pk.startswith("pk_") and 20 <= len(pk) <= 70):
         raise HTTPException(401, "missing or malformed key")
     pool = await db.get_pool(_dsn())
@@ -4559,15 +4603,30 @@ _dep_limiter = _SlidingLimiter(
 _ip_limiter = _SlidingLimiter(
     int(os.environ.get("PUBLIC_SESSION_RATE_PER_IP_PER_MIN", "5"))
 )
+_ip_hour_limiter = _SlidingLimiter(
+    int(os.environ.get("PUBLIC_SESSION_RATE_PER_IP_PER_HOUR", "30")), window_s=3600.0
+)
 _login_limiter = _SlidingLimiter(10)
 
 
 def _client_ip(request: Request) -> str:
-    # First X-Forwarded-For hop when a reverse proxy fronts the engine.
-    # Spoofable by a direct caller, which is acceptable: the per-IP limit
-    # is a second dimension, the per-deployment limit still holds.
-    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    return fwd or (request.client.host if request.client else "unknown")
+    """The caller's address, from the connection. X-Forwarded-For is only
+    believed when our own reverse proxy wrote it: the server is on https
+    (which this app never speaks itself) and the peer is on this machine or
+    its private network. Each proxy appends the address it saw, so the
+    caller's own entries are on the left and never read. ARYA_PROXY_HOPS is
+    how many proxies stand in front (2 for a CDN before Caddy)."""
+    peer = request.client.host if request.client else "unknown"
+    if not os.environ.get("PUBLIC_BASE_URL", "").startswith("https://"):
+        return peer
+    try:
+        if ipaddress.ip_address(peer).is_global:
+            return peer
+    except ValueError:
+        return peer
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",")]
+    n = max(1, int(os.environ.get("ARYA_PROXY_HOPS") or 1))
+    return (hops[-n] if len(hops) >= n else hops[0]) or peer
 
 
 async def _record_refusal(deployment_id, reason: str) -> None:
@@ -4595,7 +4654,11 @@ async def public_start_session(
 ):
     # Per-IP throttle first: it needs no key lookup, so hammering with an
     # invalid key never reaches the database at all.
-    if not _ip_limiter.allow(_client_ip(request)):
+    # The WhatsApp bridge is exempt: every customer arrives from its address,
+    # and it proves itself with a token.
+    bridge = visitors.is_bridge_request(request.headers.get("x-arya-bridge-token"))
+    ip = _client_ip(request)
+    if not bridge and not (_ip_limiter.allow(ip) and _ip_hour_limiter.allow(ip)):
         raise HTTPException(
             429, "too many call attempts from this address, slow down"
         )
@@ -4613,7 +4676,6 @@ async def public_start_session(
     # Only a bridge may name the customer. A browser that posts channel
     # fields without the bridge token gets a plain widget session, not a
     # refusal: refusing would tell a probe exactly which header it lacks.
-    bridge = visitors.is_bridge_request(request.headers.get("x-arya-bridge-token"))
     if req and (req.channel or req.external_user_id) and not bridge:
         logger.warning(
             "public session carried channel fields without the bridge token;"
@@ -4708,7 +4770,7 @@ async def public_end_session(conversation_id: uuid.UUID, request: Request):
     # every embedded caller who pressed End landed in the unclassified
     # bucket, which made the Insights endings card read as mostly unknown.
     await pool.execute(
-        "UPDATE conversations SET metadata ="
+        "UPDATE conversations SET ended_at = COALESCE(ended_at, now()), metadata ="
         " COALESCE(metadata, '{}'::jsonb) || '{\"ended_reason\":"
         " \"user_ended\"}'::jsonb WHERE id = $1",
         conversation_id,

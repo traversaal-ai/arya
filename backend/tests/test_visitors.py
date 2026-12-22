@@ -214,6 +214,7 @@ def session(monkeypatch):
         api.config, "load_saved_agent", lambda aid: {"id": aid, "name": "Test"}
     )
     monkeypatch.setattr(api._ip_limiter, "limit", 0)
+    monkeypatch.setattr(api._ip_hour_limiter, "limit", 0)
     monkeypatch.setattr(api._dep_limiter, "limit", 0)
     client = TestClient(api.app)
 
