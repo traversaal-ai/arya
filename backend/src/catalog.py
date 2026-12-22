@@ -562,11 +562,16 @@ You are interacting with the user via voice (they may also type), and must apply
     "embedding_profiles": [
         {"id": "nomic", "label": "Nomic (local, free)",
          "model": "nomic-embed-text", "dim": 768,
-         "collection": "arya_kb_nomic"},
+         "collection": "arya_kb_nomic",
+         # Below this a passage is not evidence. The scale belongs to the
+         # model: Nomic scores nearly everything 0.45 and up, OpenAI's
+         # model puts good matches around 0.3 to 0.6. rag.min_score in an
+         # agent's config overrides it (0 = keep everything).
+         "min_score": 0.55},
         {"id": "openai", "label": "OpenAI text-embedding-3-small"
          " (needs OpenAI key)",
          "model": "text-embedding-3-small", "dim": 1536,
-         "collection": "arya_kb_openai",
+         "collection": "arya_kb_openai", "min_score": 0.25,
          "base_url": "https://api.openai.com/v1", "key_name": "openai"},
     ],
     # Preview-map display copy for each tools.* toggle: the heading, plus

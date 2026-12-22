@@ -418,6 +418,19 @@ def normalize_voice_mode(setting: str | None) -> str:
 
     Lives here rather than in the bridge because the API validates and
     returns the same values, and the two services must not drift on what
+def rag_min_score(cfg: dict) -> float | None:
+    """The agent's own rag.min_score, else the one its embedding model was
+    given in the catalog."""
+    own = (cfg.get("rag") or {}).get("min_score")
+    name = embedding_profile(cfg, {})["name"]
+    # Every template used to ship Nomic's 0.55, whatever model the agent
+    # went on to use. On OpenAI's scale that drops most good passages.
+    if own is not None and not (own == 0.55 and name != "nomic"):
+        return own
+    profiles = {p["id"]: p for p in catalog.get("embedding_profiles")}
+    return profiles[name].get("min_score")
+
+
     a stored row means. Anything unrecognised falls back to the default
     rather than to a guess.
     """

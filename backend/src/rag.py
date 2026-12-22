@@ -74,6 +74,13 @@ CHUNK_OVERLAP = 200
 
 def chunk(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
     """Fixed size + overlap (~500 tokens / 50)."""
+    if not 0 <= overlap < size:
+        # The window would never move forward, and this runs on the API's
+        # event loop: every request would hang with it.
+        raise ValueError(
+            f"chunks of {size} characters cannot overlap by {overlap}:"
+            " the overlap must be 0 or more and smaller than the chunk"
+        )
     chunks, start = [], 0
     while start < len(text):
         piece = text[start : start + size].strip()

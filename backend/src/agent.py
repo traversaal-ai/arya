@@ -729,8 +729,9 @@ class Assistant(Agent):
             return
         latency_s = round(time.monotonic() - t0, 4)
         raw_hits = list(hits)
-        if cfg.get("min_score") is not None:
-            hits = [h for h in hits if h["score"] >= cfg["min_score"]]
+        min_score = config.rag_min_score(self._cfg)
+        if min_score is not None:
+            hits = [h for h in hits if h["score"] >= min_score]
         # Relative gate: absolute thresholds don't separate well on small
         # KBs (nomic scores nearly everything 0.45+), but chunks far below
         # the turn's best hit are echoes, not evidence.
@@ -746,7 +747,7 @@ class Assistant(Agent):
             "profile": cfg.get("embedding_profile", "nomic"),
             "query": query,
             "top_k": cfg.get("top_k", 5),
-            "min_score": cfg.get("min_score"),
+            "min_score": min_score,
             "latency_s": latency_s,
             "context_turns": len(prior),
             "scores": [round(h["score"], 4) for h in raw_hits],

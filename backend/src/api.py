@@ -25,6 +25,7 @@ from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
+import openai
 from dotenv import load_dotenv
 from fastapi import (
     APIRouter,
@@ -4293,7 +4294,9 @@ async def process_doc(pool, row):
     chunks = rag.chunk(
         text,
         size=int(rag_cfg.get("chunk_size") or rag.CHUNK_SIZE),
-        overlap=int(rag_cfg.get("chunk_overlap") or rag.CHUNK_OVERLAP),
+        # 0 is a real choice here, unlike above: no overlap at all.
+        overlap=int(rag.CHUNK_OVERLAP if rag_cfg.get("chunk_overlap") is None
+                    else rag_cfg["chunk_overlap"]),
     )
     timings["chunk_s"] = round(time.monotonic() - t0, 3)
     if not chunks:
@@ -4400,7 +4403,17 @@ async def _resolve_pk(request: Request):
         is_self = (
             origin.split("://", 1)[-1] == own_host
             or origin == os.environ.get("PUBLIC_BASE_URL", "").rstrip("/").lower()
-        )
+        except openai.APIConnectionError as e:
+            # The library's own text is only "Connection error."
+            local = prof["base_url"] == config.embeddings_url() + "/v1"
+            raise RuntimeError(
+                "The local service that reads documents is not running. Start"
+                f" it with: {START_OLLAMA}. Or choose OpenAI under Embeddings"
+                " in Options. Then upload the document again."
+                if local else
+                f"Could not reach {prof['base_url']} to process the document."
+                " Check the internet connection, then upload it again."
+            ) from e
         if not is_self and origin not in [o.rstrip("/").lower() for o in origins]:
             raise HTTPException(403, "origin not allowed for this key")
     return row
