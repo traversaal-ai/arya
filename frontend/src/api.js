@@ -110,8 +110,9 @@ export const startConversation = () =>
     method: "POST",
     body: JSON.stringify({ user_id: userId() }),
   });
-export const endConversation = (id) =>
-  req(`/api/conversations/${id}/end`, { method: "POST" });
+// `keepalive` lets the request outlive the page: used when the tab closes.
+export const endConversation = (id, { keepalive = false } = {}) =>
+  req(`/api/conversations/${id}/end`, { method: "POST", keepalive });
 export const deleteConversation = (id) =>
   req(`/api/conversations/${id}`, { method: "DELETE" });
 export const getConversations = () => req("/api/conversations");
