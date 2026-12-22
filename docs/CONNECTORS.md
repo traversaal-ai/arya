@@ -316,7 +316,7 @@ Database connector, specifically:
 - **the query took longer than 3 seconds and was stopped**: the agent asked
   for something too big. Index the column it filters on, or narrow the
   question.
-- Agents on a **public embed** get database tools only if you ticked "Allow
-  in public embed sessions" on the attachment. Think twice: a visitor could
-  ask about someone else's order. Prefer keeping the database owner-only and
-  exposing a narrower lookup instead.
+- Agents on a **public embed, share link or WhatsApp number** never get the
+  database tools, even with "Allow in public embed sessions" ticked: a free
+  query cannot tell one visitor's rows from another's. The shop order desk
+  still works there, because it only reads the identified customer's rows.

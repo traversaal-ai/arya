@@ -101,6 +101,13 @@ STRUCTURED_MAX_CHARS = 4000
 # booking can be tied to the call that made it (Duffel stamps it into the
 # order's metadata and refuses to book the same fare twice for one call).
 CONVERSATION_HEADER = "X-Arya-Conversation"
+# Tools a public session (widget, share link, WhatsApp) never gets, whatever
+# the attachment says. Free SQL over the owner's database cannot tell one
+# caller's rows from another's, so a stranger could read any table through
+# it. Here and not in the catalog on purpose: catalog rows are editable and
+# an installed one would not have a new field. The shop's order desk is not
+# affected: it filters every read by the identified customer in SQL.
+NEVER_PUBLIC = {"postgres": frozenset({"run_query", "list_tables", "describe_table"})}
 REFRESH_AHEAD_S = 15 * 60  # refresh an OAuth token this close to expiry
 # How long a booking confirmation waits for the written page to land.
 # Both are scheduled from the same result; the page is the mail's body.
@@ -948,7 +955,8 @@ async def build_toolsets(cfg: dict, pool, keys: dict, *, is_public: bool,
         if listed:
             allowed = [t for t in allowed if t in listed]
         if is_public:
-            public = set(att.get("public_tools") or [])
+            public = set(att.get("public_tools") or []) - NEVER_PUBLIC.get(
+                row["type"], frozenset())
             allowed = [t for t in allowed if t in public]
         if not allowed:
             logger.info(f"connector '{row['name']}': no tools allowed for this session, skipped")

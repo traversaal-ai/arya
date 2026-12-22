@@ -2060,18 +2060,24 @@ async def _prune_attachments(cfg: dict) -> None:
     try:
         pool = await db.get_pool(_dsn())
         rows = await pool.fetch(
-            "SELECT id, tools FROM connections WHERE id = ANY($1::text[])",
+            "SELECT id, type, tools FROM connections WHERE id = ANY($1::text[])",
             [str(a.get("connection_id") or "") for a in atts],
         )
     except Exception as e:
         logger.warning(f"attachment prune skipped: {e}")
         return
     listed: dict[str, set[str]] = {}
+    private: dict[str, frozenset] = {}
     for r in rows:
         d = connectors.row_to_dict(r)
+        private[d["id"]] = connectors.NEVER_PUBLIC.get(d["type"], frozenset())
         listed[d["id"]] = {t.get("name") for t in (d.get("tools") or [])
                            if isinstance(t, dict)}
     for a in atts:
+        if hidden := private.get(a.get("connection_id")):
+            a["public_tools"] = [
+                t for t in (a.get("public_tools") or []) if t not in hidden
+            ]
         names = listed.get(a.get("connection_id"))
         if not names:  # unknown row or never probed: leave the ticks alone
             continue

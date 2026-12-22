@@ -500,7 +500,8 @@ attachment is `cfg["connectors"]` (shape above), edited on Options
 in agent.py runs BEFORE `Assistant(...)` so `has_tools` is true only when a
 connector delivered tools (gotcha 4) and duplicate tool names are filtered
 (a collision raises in `Agent.__init__`). Public (embed) sessions only get
-`public_tools`. Each MCP tool call lands in `tool_events`. An OAuth type
+`public_tools`, and never the free SQL tools of the Postgres connector
+(`connectors.NEVER_PUBLIC`). Each MCP tool call lands in `tool_events`. An OAuth type
 needs its app credentials in keys.json (see the catalog entry's
 `oauth.keys`); to add a second OAuth provider generalize on
 `oauth_provider`, the callback is already provider-agnostic. Web search is
