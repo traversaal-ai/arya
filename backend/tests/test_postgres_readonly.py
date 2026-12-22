@@ -2,15 +2,13 @@
 wording, and (when a database is reachable) a real round trip through the
 sidecar's own MCP server.
 
-The DB-backed tests use ARYA_TEST_DSN, falling back to DATABASE_URL from
-backend/.env.local, and skip when neither is reachable. They only ever
-read, so pointing them at Arya's own database is safe.
+The DB-backed tests use ARYA_TEST_DSN only, and skip when it is not set or
+does not answer. They read Arya's own tables, which the fixture creates.
 """
 
 import asyncio
 import json
 import os
-import pathlib
 import socket
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -18,11 +16,9 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from dotenv import load_dotenv
 
+import db
 from mcp_tools import postgres_readonly as pg
-
-load_dotenv(pathlib.Path(__file__).resolve().parent.parent / ".env.local")
 
 # ─── the SQL guard ──────────────────────────────────────────────────────────
 
@@ -105,7 +101,7 @@ def test_describe_db_error_is_a_sentence_not_a_traceback():
 
 
 def _dsn() -> str | None:
-    return os.environ.get("ARYA_TEST_DSN") or os.environ.get("DATABASE_URL")
+    return os.environ.get("ARYA_TEST_DSN")
 
 
 async def _reachable(dsn: str) -> bool:
@@ -122,6 +118,9 @@ async def dsn():
     d = _dsn()
     if not d or not await _reachable(d):
         pytest.skip("no reachable database (set ARYA_TEST_DSN)")
+    # A new test database is empty: get_pool creates the tables.
+    await (await db.get_pool(d)).close()
+    db._pool = None
     yield d
     await pg.close_all()
 

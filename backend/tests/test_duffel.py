@@ -22,6 +22,13 @@ OUT, BACK = "2027-03-10", "2027-03-15"
 FAR = "2027-03-01T12:00:00Z"
 
 
+@pytest.fixture(autouse=True)
+def before_the_trip(freeze_now):
+    # The dates above are spoken back word for word ("Wednesday the 10th of
+    # March"), so the clock stays put rather than the dates moving.
+    freeze_now(duffel, "2026-12-01T12:00:00+00:00")
+
+
 def _seg(dep, arr, o, d, num, carrier=("Duffel Airways", "ZZ")):
     return {
         "departing_at": dep, "arriving_at": arr,

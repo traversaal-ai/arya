@@ -570,10 +570,19 @@ async def test_business_hours_reads_the_schedule(fake_cal):
     assert "in_caller_time" not in out
 
 
-async def test_business_hours_converts_for_a_distant_caller(fake_cal):
+# 9 to 5 in Karachi (no daylight saving) as London hears it.
+LONDON_BY_SEASON = [
+    ("2026-07-15T12:00:00+00:00", "Monday to Friday, 5 AM to 1 PM"),
+    ("2027-01-15T12:00:00+00:00", "Monday to Friday, 4 AM to 12 PM"),
+]
+
+
+@pytest.mark.parametrize(("now", "hours"), LONDON_BY_SEASON)
+async def test_business_hours_converts_for_a_distant_caller(
+        fake_cal, freeze_now, now, hours):
+    freeze_now(calcom, now)
     out = json.loads(await calcom.do_business_hours(KEY, "Europe/London"))
-    # 9 to 5 Karachi is 5 AM to 1 PM in London (both +1h DST aside).
-    assert "5 AM" in out["in_caller_time"] and "1 PM" in out["in_caller_time"]
+    assert out["in_caller_time"] == hours
     assert "where the caller is" in out["say"]
 
 
@@ -892,13 +901,16 @@ async def test_business_hours_names_the_zone_it_means(fake_cal):
     assert out["timezone"] == "Asia/Karachi"
 
 
-async def test_business_hours_names_both_zones_for_a_distant_caller(fake_cal):
+@pytest.mark.parametrize(("now", "hours"), LONDON_BY_SEASON)
+async def test_business_hours_names_both_zones_for_a_distant_caller(
+        fake_cal, freeze_now, now, hours):
+    freeze_now(calcom, now)
     out = json.loads(await calcom.do_business_hours(KEY, "Europe/London"))
     # The business's own hours, named and offset, come first.
     assert out["say"].startswith(
         "Monday to Friday, 9 AM to 5 PM Karachi time, UTC plus 5, which is")
-    # Then the same hours where the caller is: 9 to 5 Karachi is 5 AM to 1 PM.
-    assert out["in_caller_time"] == "Monday to Friday, 5 AM to 1 PM"
+    # Then the same hours where the caller is.
+    assert out["in_caller_time"] == hours
     assert "where the caller is" in out["say"]
 
 
