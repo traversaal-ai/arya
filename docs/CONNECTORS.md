@@ -26,6 +26,16 @@ Five kinds ship today:
   HTTP or SSE), with an optional bearer token. This is also the slot for
   anything you build yourself.
 
+## Actions wait for the caller
+
+A tool that books, changes, cancels or sends never runs on the agent's first
+try. The first call changes nothing: the agent gets the details back, reads
+them out and asks. It runs when the caller has answered and the agent calls
+it again with the same details. The app enforces this, so a sentence hidden
+in a document, an email or a web page cannot make the agent act by itself.
+The app cannot tell a yes from a no; that is still the agent's judgement.
+`ARYA_CONFIRM_ACTIONS=0` in `.env` switches it off.
+
 ## Connections are shared, attachment is per agent
 
 You connect a system once (Options, Connectors section). That connection

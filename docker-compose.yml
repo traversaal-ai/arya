@@ -225,6 +225,7 @@ services:
       # The demo shop behind the order desk (demo/shop). Empty keeps the
       # built-in fake desk; scripts/seed_demo_shop.sh prints the value.
       ARYA_SHOP_DSN: ${ARYA_SHOP_DSN:-}
+      ARYA_CONFIRM_ACTIONS: ${ARYA_CONFIRM_ACTIONS:-1}  # 0 = tools may act without the caller's answer
       ARYA_ITINERARY_EMAILS_PER_DAY: ${ARYA_ITINERARY_EMAILS_PER_DAY:-200}  # per agent
       QDRANT_URL: http://localhost:6333
       OLLAMA_URL: http://localhost:11434

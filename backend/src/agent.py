@@ -781,7 +781,7 @@ class Assistant(Agent):
             + fallback
             + blocks["kb_injection_suffix"]
             + "\n"
-            + context
+            + tools_mod.as_data("documents", context)
         )
         self._last_citations = [
             {

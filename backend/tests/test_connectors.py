@@ -1032,6 +1032,10 @@ async def test_build_toolsets_filters_public_dedupes_and_drops_dead(mcp_server):
     assert live[0]["row"]["id"] == "conn-live"
     # lookup_weather collides with the native tool and is dropped
     assert sorted(live[0]["tool_names"]) == ["cancel_order", "search_products"]
+    # The write tool the model gets is the one behind the caller's answer.
+    told = {t.info.name: t.info.raw_schema["description"] for t in toolsets[0].tools}
+    assert "two steps" in told["cancel_order"] and "two steps" not in told["search_products"]
+    assert "run in two steps" in connectors.prompt_block(live)
     assert connectors.owner_of("cancel_order", live) is live[0]
     assert connectors.owner_of("nope", live) is None
     for ts in toolsets:
