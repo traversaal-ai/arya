@@ -1,11 +1,10 @@
 # Secrets come from .env, generated once by `./scripts/init.sh` — the repo
 # ships none. A missing variable fails compose with the hint below instead
 # of silently running on credentials the whole internet can read.
-#
-# Every image is pinned to the version this stack was last tested with. To
-# upgrade one, change its tag, run a call, then commit the new tag. Services
-# restart after a crash or a reboot; `docker compose ps` shows their health.
 services:
+  # Every image is pinned to the version this stack was last tested with. To
+  # upgrade one, change its tag, run a call, then commit the new tag. Services
+  # restart after a crash or a reboot; `docker compose ps` shows their health.
   livekit:
     image: livekit/livekit-server:v1.13.11
     restart: unless-stopped
