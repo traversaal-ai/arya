@@ -49,6 +49,7 @@
   --accent-wash: #eef4ea;     /* selected rows and cards; --green-ink on it 10.8:1 */
   --accent-line: rgba(36, 84, 68, 0.45);
   --accent-soft: rgba(36, 84, 68, 0.125); /* focus ring; the site's #24544420 */
+  --focus-ring: var(--accent); /* 3:1 on what is behind it: dark and .band.green set their own */
   --on-accent: #ffffff;
   --on-accent-soft: rgba(255, 255, 255, 0.90);
   /* orb hues: a mid sage, because the brand green mixes to mud through the
@@ -625,7 +626,7 @@ details.adv.adv-lg > summary .adv-sum {
 }
 details.adv.adv-lg[open] > summary { margin-bottom: 24px; }
 details.adv.adv-lg > summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
   border-radius: 6px;
 }
@@ -1855,7 +1856,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 
 /* ─── visible keyboard focus: the site's ring, everywhere ─── */
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
   border-radius: 4px;
 }
@@ -1866,7 +1867,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 .select:focus-visible,
 .chat-input:focus-visible {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--focus-ring);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
@@ -2120,6 +2121,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   --accent-wash: #1f2f28;     /* selection reads as RAISED on dark */
   --accent-line: rgba(159, 211, 182, 0.50);
   --accent-soft: rgba(159, 211, 182, 0.14);
+  --focus-ring: var(--accent-ink); /* the green fill is 2.8:1 on the paper */
   --on-accent: #ffffff;
   --on-accent-soft: rgba(255, 255, 255, 0.92);
   --orb-hi: #6f9d82;
@@ -2737,6 +2739,7 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 /* The site's green band (.pilot): white heading, soft body, lime action.
    Fields on it are white with no border. */
 .band.green {
+  --focus-ring: #fff;
   background: var(--green);
   color: #fff;
   border-radius: var(--r-md);
@@ -2755,7 +2758,8 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
   color-scheme: light;
 }
 .band.green .input::placeholder { color: #5c5c5c; }
-.band.green .input:focus, .band.green .select:focus { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35); }
+/* A white field needs a green gap before a white ring can be seen. */
+.band.green .input:focus, .band.green .select:focus { box-shadow: 0 0 0 2px var(--green), 0 0 0 4px var(--focus-ring); }
 .band.green .btn:not(.ghost):not(.danger) { background: var(--lime); color: var(--lime-ink); }
 .band.green .btn:not(.ghost):not(.danger):hover { background: #fff; color: var(--green-ink); }
 .band.green .btn.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.4); box-shadow: none; }
