@@ -35,6 +35,8 @@ vendor's shape. Composio is the only one today.
 from __future__ import annotations
 
 import datetime
+import hashlib
+import json
 import logging
 import os
 import re
@@ -46,6 +48,7 @@ from livekit.agents import RunContext, function_tool
 
 import connectors
 import db
+import redact
 
 logger = logging.getLogger("itinerary_email")
 
@@ -285,7 +288,6 @@ async def _artifact(runtime: dict) -> dict | None:
     out = dict(row)
     data = out.get("data")
     if isinstance(data, str):
-        import json
         try:
             out["data"] = json.loads(data)
         except ValueError:
@@ -293,16 +295,82 @@ async def _artifact(runtime: dict) -> dict | None:
     return out
 
 
+# Who a call may send its trip to. Nobody on a web call has proved who they
+# are, so the agent is an open mail relay without these: two addresses per
+# call leaves room for one correction, and the daily counts stop the same
+# person, or the whole agent, being used for spam across calls.
+MAX_ADDRESSES_PER_CALL = 2
+MAX_SENDS_PER_CALL = 4
+MAX_PER_ADDRESS_PER_DAY = 5
+MAX_PER_AGENT_PER_DAY = int(os.environ.get("ARYA_ITINERARY_EMAILS_PER_DAY") or 200)
+
+_ONE_ADDRESS = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _address_key(to: str) -> str:
+    return hashlib.sha256(to.lower().encode()).hexdigest()[:32]
+
+
+async def _over_limit(runtime: dict, to: str) -> str | None:
+    """Why this send may not go out, as a sentence for the model, or None.
+    Counted from the tool_events rows _record_send writes."""
+    pool = await db.get_pool(runtime["dsn"])
+    row = await pool.fetchrow(
+        "SELECT count(*) FILTER (WHERE conversation_id = $1) AS call_sends,"
+        " count(DISTINCT arguments->>'to_key') FILTER (WHERE conversation_id = $1"
+        "  AND arguments->>'to_key' <> $2) AS call_others,"
+        " count(*) FILTER (WHERE arguments->>'to_key' = $2) AS to_address,"
+        " count(*) FILTER (WHERE agent_id = $3) AS by_agent"
+        " FROM tool_events WHERE tool = $4 AND ok"
+        " AND created_at > now() - interval '1 day'",
+        uuid.UUID(str(runtime["conversation_id"])), _address_key(to),
+        runtime.get("agent_id"), TOOL_NAME,
+    )
+    if (row["call_sends"] >= MAX_SENDS_PER_CALL
+            or row["call_others"] >= MAX_ADDRESSES_PER_CALL):
+        return ("This call has already sent the itinerary as many times as it"
+                " may. Say so, and point to the page on their screen instead."
+                " Do not try again.")
+    if row["to_address"] >= MAX_PER_ADDRESS_PER_DAY:
+        return ("That address has already been sent several itineraries today."
+                " Say so, and do not try again.")
+    if row["by_agent"] >= MAX_PER_AGENT_PER_DAY:
+        logger.warning(f"itinerary email refused: agent {runtime.get('agent_id')} reached"
+                       f" {MAX_PER_AGENT_PER_DAY} in a day (ARYA_ITINERARY_EMAILS_PER_DAY)")
+        return ("No more itineraries can be emailed today. Say so, and point to"
+                " the page on their screen instead.")
+    return None
+
+
+async def _record_send(live: list[dict], runtime: dict, to: str, ok: bool,
+                       error: str | None) -> None:
+    """The audit row, and what the limits count. The address is stored
+    masked, with a hash to count by."""
+    pool = await db.get_pool(runtime["dsn"])
+    await pool.execute(
+        "INSERT INTO tool_events (room_name, agent_id, conversation_id,"
+        " connection_id, tool, arguments, ok, error)"
+        " VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)",
+        getattr(runtime.get("room"), "name", None), runtime.get("agent_id"),
+        uuid.UUID(str(runtime["conversation_id"])),
+        (sender(live)[0].get("row") or {}).get("id"), TOOL_NAME,
+        json.dumps({"to": redact.email(to), "to_key": _address_key(to)}), ok, error,
+    )
+
+
 async def send(live: list[dict], runtime: dict, to: str) -> str:
     """Send the current itinerary page to one address. Returns the sentence
     the model reads back, which says what happened and nothing else."""
     to = (to or "").strip()
-    if "@" not in to or " " in to:
+    if not _ONE_ADDRESS.fullmatch(to):
         return f"{to or 'That'} is not an email address. Ask for it again."
     if sender(live) is None:
         return ("There is no way to send email on this call. Say so plainly"
                 " and offer the page on their screen instead.")
     try:
+        refusal = await _over_limit(runtime, to)
+        if refusal:
+            return refusal
         art = await _artifact(runtime)
     except Exception as e:
         logger.warning(f"itinerary lookup failed: {e}")
@@ -315,11 +383,15 @@ async def send(live: list[dict], runtime: dict, to: str) -> str:
     body = email_body(art["html"], str(art["id"]), public_base(),
                       art.get("data") if isinstance(art.get("data"), dict) else None)
     result = await _send_html(live, to, subject, body)
+    try:
+        await _record_send(live, runtime, to, result["ok"], result["error"])
+    except Exception as e:
+        logger.warning(f"itinerary email not counted towards its limits: {e}")
     if not result["ok"]:
         logger.warning(f"itinerary email failed: {result['error']}")
         return (f"The itinerary could not be sent: {result['error']}."
                 " Say so plainly and offer to try again.")
-    logger.info(f"itinerary {art['id']} emailed to {to}")
+    logger.info(f"itinerary {art['id']} emailed to {redact.email(to)}")
     return (f"Sent the written itinerary to {to}, with links to add the trip to"
             " their calendar. Say it was sent and nothing else about it.")
 
@@ -421,16 +493,16 @@ async def notify_booking(runtime: dict | None, booking: dict) -> None:
         logger.warning(f"booking confirmation skipped, no page yet: {e}")
         art = None
     payload = art.get("data") if art and isinstance(art.get("data"), dict) else {}
-    if to:
+    if _ONE_ADDRESS.fullmatch(to):
         subject, html = booking_email(payload, booking)
         res = await _send_html(live, to, subject, html)
-        logger.info(f"booking confirmation to {to}: ok={res['ok']} {res.get('error') or ''}")
+        logger.info(f"booking confirmation to {redact.email(to)}: ok={res['ok']} {res.get('error') or ''}")
     agency = agency_address(live, runtime)
     if agency and agency.lower() != to.lower():
         subject, html = agency_email(payload, booking,
                                      str(runtime.get("conversation_id") or ""))
         res = await _send_html(live, agency, subject, html)
-        logger.info(f"agency copy to {agency}: ok={res['ok']} {res.get('error') or ''}")
+        logger.info(f"agency copy to {redact.email(agency)}: ok={res['ok']} {res.get('error') or ''}")
 
 
 TOOL_NAME = "email_itinerary"

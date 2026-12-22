@@ -50,10 +50,12 @@ import suggestions as suggestions_mod
 import memory as memory_mod
 import providers
 import rag
+import redact
 import tools as tools_mod
 import trip_planner
 import worker_observability
 
+redact.quiet_logs()
 logger = logging.getLogger("agent")
 
 load_dotenv(pathlib.Path(__file__).parent.parent / ".env.local")
@@ -124,6 +126,7 @@ def _turn_metric_row(record: dict) -> dict:
 
 
 def _log_rag(record: dict) -> None:
+    record = {**record, "query": redact.scrub(record.get("query"))}
     # Local JSONL (debugging artifact, container-scoped) …
     try:
         _rag_metrics_path.parent.mkdir(exist_ok=True)
@@ -469,7 +472,7 @@ async def _retrieve(query: str, cfg: dict, keys: dict) -> list[dict]:
     prof = config.embedding_profile(cfg, keys)
     vector = (
         await rag.embed_texts(
-            [query],
+            [redact.scrub(query)],
             base_url=prof["base_url"],
             api_key=prof["api_key"],
             model=prof["model"],
@@ -1314,7 +1317,8 @@ async def my_agent(ctx: JobContext):
         if m is not None:
             logger.info(f"turn metrics ({item.role}): {m}")
         role = getattr(item, "role", None)
-        text = _without_excerpts(getattr(item, "text_content", None) or "")
+        # Card and account numbers go no further than the live providers.
+        text = redact.scrub(_without_excerpts(getattr(item, "text_content", None) or ""))
         if role == "user":
             _activity["t"] = time.monotonic()
             _last_user["text"] = text
@@ -1495,7 +1499,7 @@ async def my_agent(ctx: JobContext):
                     " citations, options, links, metrics) VALUES ($1, $2, $3, $4, $5, $6, $7)",
                     conversation_id,
                     item.role,
-                    _without_excerpts(item.text_content or ""),
+                    text,
                     citations,
                     json.dumps(opts) if opts else None,
                     json.dumps(links_out) if links_out else None,
@@ -1533,8 +1537,8 @@ async def my_agent(ctx: JobContext):
                     " connection_id, tool, arguments, ok, error, latency_ms)"
                     " VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)",
                     ctx.room.name, cfg.get("id"), conversation_id, conn_id, tool,
-                    json.dumps(args) if args is not None else None,
-                    ok, error, latency_ms,
+                    json.dumps(redact.scrub_all(args)) if args is not None else None,
+                    ok, redact.scrub(error), latency_ms,
                 )
             except Exception as e:
                 logger.debug(f"tool event write skipped: {e}")
@@ -1976,6 +1980,7 @@ async def my_agent(ctx: JobContext):
             logger.warning(f"evals skipped: SDK has no evals module ({e})")
             return
         history = session.history
+        redact.scrub_history(history)
         # The conversation as the transcript shows it: user and assistant
         # messages with text, minus the knowledge-base excerpts the RAG step
         # injects as assistant-role context (those are not replies).

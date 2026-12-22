@@ -366,3 +366,16 @@ async def test_tools_answer_over_mcp(dsn):
         server.should_exit = True
         await task
         await pg.close_all()
+
+
+async def test_a_query_cannot_lift_its_own_time_limit(dsn):
+    """Neither for itself nor for whoever gets the pooled connection next."""
+    setting = "SELECT current_setting('statement_timeout') AS t"
+    before = await pg.do_run_query(dsn, setting)
+    for local in ("false", "true"):
+        await pg.do_run_query(dsn, f"SELECT set_config('statement_timeout', '0', {local})")
+        assert await pg.do_run_query(dsn, setting) == before
+    said = await pg.do_run_query(
+        dsn, "SELECT set_config('statement_timeout', '0', false), pg_sleep(8)")
+    assert "took longer than" in said
+    assert await pg.do_run_query(dsn, setting) == before

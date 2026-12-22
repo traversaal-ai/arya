@@ -48,11 +48,13 @@ import db
 import media
 import meta_wa
 import providers
+import redact
 import secretbox
 import visitors
 
 logger = logging.getLogger("arya.whatsapp")
 logging.basicConfig(level=logging.INFO)
+redact.quiet_logs()
 
 API_URL = os.environ.get("ARYA_API_URL", "http://localhost:8000").rstrip("/")
 BRIDGE_PORT = int(os.environ.get("ARYA_WHATSAPP_PORT", "8030"))
@@ -235,6 +237,7 @@ class Thread:
         self.bridge = bridge
         self.channel = channel
         self.wa_user = wa_user
+        self.who = redact.phone(wa_user)  # for log lines, never the number
         self.display_name = display_name
         self.room: rtc.Room | None = None
         self.conversation_id: str | None = None
@@ -339,7 +342,7 @@ class Thread:
                 try:
                     await self._handle(msg)
                 except Exception as e:
-                    logger.exception(f"thread {self.wa_user}: {e}")
+                    logger.exception(f"thread {self.who}: {e}")
                     await self._safe_send(BROKEN_TEXT)
                 finally:
                     self._queue.task_done()
@@ -369,7 +372,7 @@ class Thread:
                 self.channel["id"], self.wa_user, self.conversation_id
             )
         logger.info(
-            f"thread {self.wa_user} closed ({reason}), "
+            f"thread {self.who} closed ({reason}), "
             f"conversation={self.conversation_id}"
         )
         self.conversation_id = None
@@ -460,7 +463,7 @@ class Thread:
             data, _mime = await self._client().download_media(msg.media_id or "")
             jpeg, width, height = media.shrink_image(data)
         except (meta_wa.MetaError, media.MediaError) as e:
-            logger.warning(f"image from {self.wa_user} unusable: {e}")
+            logger.warning(f"image from {self.who} unusable: {e}")
             await self._safe_send(IMAGE_BROKEN_TEXT)
             await self._record_media(msg, status="failed", error=str(e))
             return caption or None
@@ -485,7 +488,7 @@ class Thread:
                 },
             )
         except Exception as e:
-            logger.error(f"publishing image for {self.wa_user} failed: {e}")
+            logger.error(f"publishing image for {self.who} failed: {e}")
             await self._safe_send(IMAGE_BROKEN_TEXT)
             await self._record_media(msg, status="failed", error=str(e))
             return None
@@ -513,7 +516,7 @@ class Thread:
         try:
             data, mime = await self._client().download_media(msg.media_id or "")
         except meta_wa.MetaError as e:
-            logger.warning(f"voice note from {self.wa_user} not downloadable: {e}")
+            logger.warning(f"voice note from {self.who} not downloadable: {e}")
             await self._safe_send(VOICE_BROKEN_TEXT)
             await self._record_media(msg, status="failed", error=str(e))
             return None
@@ -524,7 +527,7 @@ class Thread:
             # longer to answer than to be given up on.
             transcript = await media.transcribe(self.speech, data, mime=mime)
         except media.MediaError as e:
-            logger.warning(f"transcription for {self.wa_user} failed: {e}")
+            logger.warning(f"transcription for {self.who} failed: {e}")
             await self._safe_send(VOICE_BROKEN_TEXT)
             await self._record_media(msg, status="failed", error=str(e))
             return None
@@ -566,7 +569,7 @@ class Thread:
             await self._safe_send(BUSY_TEXT)
             return False
         except Exception as e:
-            logger.error(f"session start failed for {self.wa_user}: {e}")
+            logger.error(f"session start failed for {self.who}: {e}")
             await self._safe_send(BROKEN_TEXT)
             return False
 
@@ -588,7 +591,7 @@ class Thread:
                 JOIN_TIMEOUT_S,
             )
         except Exception as e:
-            logger.error(f"room join failed for {self.wa_user}: {e}")
+            logger.error(f"room join failed for {self.who}: {e}")
             with contextlib.suppress(Exception):
                 await room.disconnect()
             await self._safe_send(BROKEN_TEXT)
@@ -615,7 +618,7 @@ class Thread:
             self.conversation_id, self.room_name,
         )
         logger.info(
-            f"thread {self.wa_user} opened room {self.room_name} "
+            f"thread {self.who} opened room {self.room_name} "
             f"(conversation {self.conversation_id})"
         )
         return True
@@ -712,7 +715,7 @@ class Thread:
             # not use httpx), so without this a Gemini reply and a silent
             # fallback look the same from outside.
             logger.info(
-                f"spoken reply for {self.wa_user}: provider="
+                f"spoken reply for {self.who}: provider="
                 f"{self.speech.get('provider')} voice={self.speech.get('voice')}"
                 f" expressive={bool(self.speech.get('style'))}"
             )
@@ -721,7 +724,7 @@ class Thread:
                 ogg, "audio/ogg", "reply.ogg"
             )
         except (media.MediaError, meta_wa.MetaError) as e:
-            logger.warning(f"spoken reply for {self.wa_user} skipped: {e}")
+            logger.warning(f"spoken reply for {self.who} skipped: {e}")
             return False
         try:
             # voice=True is what makes WhatsApp draw a waveform and play
@@ -730,7 +733,7 @@ class Thread:
                 self.wa_user, media_id, voice=True
             )
         except meta_wa.MetaError as e:
-            logger.error(f"voice note to {self.wa_user} failed: {e}")
+            logger.error(f"voice note to {self.who} failed: {e}")
             await self.bridge.record_event(
                 wamid=f"failed-{uuid.uuid4().hex}",
                 channel_id=self.channel["id"], direction="out", kind="audio",
@@ -858,7 +861,7 @@ class Thread:
                 self.wa_user, body, context_wamid=context_wamid
             )
         except meta_wa.MetaError as e:
-            logger.error(f"send to {self.wa_user} failed: {e}")
+            logger.error(f"send to {self.who} failed: {e}")
             await self.bridge.record_event(
                 wamid=f"failed-{uuid.uuid4().hex}", channel_id=self.channel["id"],
                 direction="out", kind="text", external_user=self.wa_user,
@@ -1021,7 +1024,8 @@ class Bridge:
             "INSERT INTO channel_events (wamid, channel_id, direction, kind,"
             " external_user, payload) VALUES ($1, $2, 'in', $3, $4, $5::jsonb)"
             " ON CONFLICT (wamid) DO NOTHING RETURNING wamid",
-            msg.wamid, channel_id, msg.kind, msg.wa_user, json.dumps(msg.raw),
+            msg.wamid, channel_id, msg.kind, msg.wa_user,
+            json.dumps(redact.scrub_all(msg.raw)),
         )
         return row is not None
 

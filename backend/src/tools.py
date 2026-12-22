@@ -16,6 +16,7 @@ import httpx
 from livekit.agents import RunContext, function_tool
 
 import config
+import redact
 import travel_tools
 
 logger = logging.getLogger("tools")
@@ -239,7 +240,8 @@ def _web_search_tool(search_cfg: dict, keys: dict, stash: list | None = None):
         Args:
             query: The search query, phrased like a web search
         """
-        logger.info(f"web search ({provider}): {query}")
+        query = redact.scrub(query)
+        logger.info(f"web search ({provider})")
         async with httpx.AsyncClient(timeout=10.0) as client:
             if provider == "ares":
                 results = await _search_ares(client, endpoint, api_key, query)
@@ -301,7 +303,7 @@ def _booking_tools():
             party_size: Number of people
         """
         ref = f"AL-{abs(hash((name, date, time))) % 10000:04d}"
-        logger.info(f"booking created: {ref} {name} {date} {time} x{party_size}")
+        logger.info(f"booking created: {ref} {date} {time} x{party_size}")
         return (
             f"Booked: {date} at {time} for {party_size}, under {name}. "
             f"Confirmation reference {ref}."
@@ -366,7 +368,7 @@ def _appointment_tools():
         """
         ref = f"AP{abs(hash((name, service, date, time))) % 10000:04d}"
         booked[ref] = {"name": name, "service": service, "date": date, "time": time}
-        logger.info(f"appointment booked: {ref} {name} {service} {date} {time}")
+        logger.info(f"appointment booked: {ref} {service} {date} {time}")
         return (
             f"Booked: {service} on {date} at {time} for {name}. "
             f"Your reference is {_say_ref(ref)}."
@@ -514,7 +516,7 @@ def _fake_order_tools():
                     " order was placed with, read it back, and call again.")
         if not _looks_like_email(email):
             return "That does not look like an email address. Could I take it again?"
-        logger.info(f"order list for {email}: {len(orders)} order(s)")
+        logger.info(f"order list for {redact.email(email)}: {len(orders)} order(s)")
         listed = "; ".join(
             f"{o['items']}, {o['status']}" for o in orders.values()
         )
@@ -588,7 +590,7 @@ def _fake_order_tools():
                 "return yet. Once it arrives, call back and I'll set it up."
             )
         returns[key] = {"reason": reason}
-        logger.info(f"return started: {key} ({reason})")
+        logger.info(f"return started: {key}")
         return (
             f"Return started for {order['items']}, reason: {reason}."
             " Tell the caller it is done and that the confirmation email is"
@@ -927,7 +929,8 @@ def _shop_order_tools(runtime: dict | None, dsn: str = ""):
         if not orders:
             return f"The customer is {name}. They have no orders on file."
         listed = "; ".join(f"{o['items']}, {o['status']}" for o in orders)
-        logger.info(f"order desk: {name} identified, {len(orders)} order(s)")
+        logger.info(
+            f"order desk: customer {row['id']} identified, {len(orders)} order(s)")
         if state["listed"]:
             return (
                 f"The customer is {name}, already greeted. Their orders:"

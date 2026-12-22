@@ -61,12 +61,14 @@ import memory
 import meta_wa
 import netguard
 import rag
+import redact
 import secretbox
 import visitors
 import website
 
 logger = logging.getLogger("api")
 logging.basicConfig(level=logging.INFO)
+redact.quiet_logs()
 
 load_dotenv(config.BACKEND_DIR / ".env.local")
 

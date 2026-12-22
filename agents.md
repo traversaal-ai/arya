@@ -124,6 +124,14 @@ backend/
                        metadata for the model server check. Checked on the
                        resolved address at every redirect; pass its transport
                        to any new httpx client of that kind.
+    redact.py          card, IBAN and account numbers cut to their last four
+                       before anything a caller said is stored or passed to
+                       a side service (messages, rag_events, tool_events,
+                       channel payloads, Mem0, embeddings, web search, the
+                       judge); the live speech, model and voice providers
+                       still hear the call. Also email() and phone() for log
+                       lines, and quiet_logs() at every process start. A new
+                       log line never carries a name, address or number.
     secretbox.py       encryption at rest for stored credentials
                        (ARYA_SECRET_KEY); see "Provider keys" below.
     providers.py       provider dispatch → AgentSession. Cascaded only:
