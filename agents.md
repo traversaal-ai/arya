@@ -98,7 +98,8 @@ backend/
                        single memories can be edited or deleted, each checked
                        against that visitor's own listing first),
                        /embed/{pk} + arya-widget.js serve the widget with
-                       frame-ancestors from the allowlist, /agents/{id}/push
+                       frame-ancestors from the allowlist (an empty one
+                       means localhost pages only, never any site), /agents/{id}/push
                        exports an agent to an engine (import → publish →
                        allowlist), /engines/* relay to SAVED engines with the
                        stored admin token so it never reaches the browser,
@@ -257,7 +258,7 @@ backend/
                        rendered day dicts, lay_out() for flat connector plan
                        items. Pure functions; invents no place.
     itinerary_email.py the written itinerary emailed AS THE PAGE. Reads the
-                       stored artifact, strips the JS-filled Download button,
+                       stored artifact, strips the on-page Download button,
                        adds a real PDF link when PUBLIC_BASE_URL is set, and
                        sends it through whichever live connector declares
                        `email_via` in the catalog. The 8 KB body never passes
@@ -470,7 +471,9 @@ metadata) and is announced to embedding host pages as an `arya:itinerary`
 DOM event (payload: id, url, title, stage, data) with a re-fetch endpoint
 at GET /api/public/v1/itinerary/{id}; a properly paginated PDF of any
 artifact is served at GET /api/artifacts/{id}/pdf (WeasyPrint, same HTML
-and print CSS as the page). There is
+and print CSS as the page). Itinerary links are public but stop working
+`ARYA_ITINERARY_LINK_DAYS` (180) after the last change, and the page is served
+under a policy that allows no script and nothing from another host. There is
 deliberately NO end_call tool: the model cannot end a session on any
 verbal cue. Calls end only via the UI's End-call button or the worker's
 inactivity watchdog (`session.inactivity_timeout_s` in the config, default

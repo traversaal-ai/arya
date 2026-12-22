@@ -13,6 +13,13 @@ export const signIn = (token) =>
   });
 // Older builds kept the token here. Clear it out of returning browsers.
 localStorage.removeItem("arya_admin_token");
+// Old links carried the token as ?admin=. Ignored now, and taken out of the
+// address bar so it does not stay in history.
+if (new URLSearchParams(location.search).has("admin")) {
+  const u = new URL(location.href);
+  u.searchParams.delete("admin");
+  history.replaceState({}, "", u.pathname + u.search + u.hash);
+}
 
 // Stable per-browser user id — becomes the LiveKit participant identity and
 // the Mem0 user, so the agent can remember you across calls.

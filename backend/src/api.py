@@ -7,7 +7,9 @@ Run from backend/:  uv run uvicorn api:app --app-dir src --port 8000
 """
 
 import asyncio
+import base64
 import datetime
+import hashlib
 import io
 import ipaddress
 import json
@@ -22,7 +24,7 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from typing import Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from dotenv import load_dotenv
@@ -172,6 +174,16 @@ async def lifespan(app: FastAPI):
     if not minio.bucket_exists(S3["bucket"]):
         minio.make_bucket(S3["bucket"])
         logger.info(f"created bucket {S3['bucket']}")
+    unlisted = await pool.fetch(
+        "SELECT agent_id FROM deployments WHERE status = 'active'"
+        " AND allowed_origins = '[]'::jsonb"
+    )
+    if unlisted:
+        logger.warning(
+            "published with no allowed websites, so no website can embed them"
+            " (only the share link and localhost work): "
+            + ", ".join(r["agent_id"] for r in unlisted)
+        )
     worker = asyncio.create_task(ingestion_worker(pool))
     reaper = asyncio.create_task(session_reaper(pool))
     logger.info("ingestion worker + session reaper started")
@@ -3943,36 +3955,67 @@ conv_timeline.register(api, db, _dsn)
 # keys. Instructions/models never appear in an artifact.
 
 
-@open_rt.get("/artifacts/{artifact_id}")
-async def get_artifact(artifact_id: uuid.UUID):
+# An itinerary link works for anyone who has it (a traveller opens it from an
+# email with no login), so it does not work forever. 0 = never expires.
+ITINERARY_LINK_DAYS = int(os.environ.get("ARYA_ITINERARY_LINK_DAYS") or 180)
+_OLD_FONTS = re.compile(r"<!--fonts-start-->.*?<!--fonts-end-->", re.DOTALL)
+
+
+async def _live_artifact(artifact_id: uuid.UUID):
     pool = await db.get_pool(_dsn())
     row = await pool.fetchrow(
-        "SELECT html FROM artifacts WHERE id = $1", artifact_id
+        "SELECT kind, title, html, updated_at FROM artifacts WHERE id = $1", artifact_id
     )
     if not row:
         raise HTTPException(404, "unknown artifact")
+    if _link_expired(row["updated_at"]):
+        raise HTTPException(410, "this itinerary link has expired")
+    # Pages stored by older builds load a font from Google.
+    return row, _OLD_FONTS.sub("", row["html"])
+
+
+def _link_expired(updated_at) -> bool:
+    if ITINERARY_LINK_DAYS <= 0 or updated_at is None:
+        return False
+    age = datetime.datetime.now(datetime.timezone.utc) - updated_at
+    return age > datetime.timedelta(days=ITINERARY_LINK_DAYS)
+
+
+@open_rt.get("/artifacts/{artifact_id}")
+async def get_artifact(artifact_id: uuid.UUID):
+    _row, html = await _live_artifact(artifact_id)
+    html = html.replace(
+        'id="pdfLink" class="primary" href="#"',
+        f'id="pdfLink" class="primary" href="/api/artifacts/{artifact_id}/pdf"', 1,
+    )
     # no-store: the row is upserted in place mid-call. PDF is the only
     # advertised download (the page's own Save-as-PDF button); the raw
     # HTML download option was removed on purpose.
     return Response(
-        row["html"],
+        html,
         media_type="text/html; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+        headers={
+            "Cache-Control": "no-store",
+            # The page is text and inline styles. Nothing on it may run, load
+            # from elsewhere, or tell the sites it links to where it lives.
+            "Content-Security-Policy": "default-src 'none'; style-src"
+                " 'unsafe-inline'; base-uri 'none'; form-action 'none';"
+                " frame-ancestors 'self'",
+            "Referrer-Policy": "no-referrer",
+            "X-Robots-Tag": "noindex",
+        },
     )
 
 
 @open_rt.get("/artifacts/{artifact_id}/pdf")
-async def get_artifact_pdf(artifact_id: uuid.UUID):
+async def get_artifact_pdf(artifact_id: uuid.UUID, request: Request):
     """Server-rendered PDF of the artifact: real pagination (page counters,
     break control, margins) instead of the browser's print dialog. WeasyPrint
     renders the SAME stored HTML and print CSS, so screen, browser-print,
     and this file can never drift apart."""
-    pool = await db.get_pool(_dsn())
-    row = await pool.fetchrow(
-        "SELECT kind, title, html FROM artifacts WHERE id = $1", artifact_id
-    )
-    if not row:
-        raise HTTPException(404, "unknown artifact")
+    if not _pdf_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "too many downloads, wait a minute")
+    row, html = await _live_artifact(artifact_id)
     try:
         from weasyprint import HTML  # heavy import, deferred until first use
     except Exception as e:  # noqa: BLE001 — missing native libs read as ImportError variants
@@ -3980,12 +4023,6 @@ async def get_artifact_pdf(artifact_id: uuid.UUID):
         raise HTTPException(
             503, "PDF generation is not available on this deployment"
         ) from e
-    # The page references Google Fonts for browser viewing; the PDF renders
-    # offline, so strip that block and let installed fonts take over.
-    html = row["html"]
-    if "<!--fonts-start-->" in html:
-        pre, rest = html.split("<!--fonts-start-->", 1)
-        html = pre + rest.split("<!--fonts-end-->", 1)[1]
     # write_pdf is CPU-bound (typically under a second) — off the event loop.
     pdf = await asyncio.to_thread(lambda: HTML(string=html).write_pdf())
     safe = "".join(
@@ -4487,6 +4524,10 @@ public = APIRouter(prefix="/api/public/v1")
 _PUBLIC_AGENT_FIELDS = ("id", "name", "icon", "description", "greeting")
 
 
+def _is_local_origin(origin: str) -> bool:
+    return urlsplit(origin).hostname in ("localhost", "127.0.0.1")
+
+
 async def _resolve_pk(request: Request):
     """pk_ header → active deployment row, enforcing the origin
     allowlist on the real request (preflights can't carry the key; the
@@ -4505,7 +4546,7 @@ async def _resolve_pk(request: Request):
         raise HTTPException(403, "this agent is paused")
     origins = json.loads(row["allowed_origins"])
     origin = (request.headers.get("origin") or "").rstrip("/").lower()
-    if origins and origin:
+    if origin:
         # The engine's own pages (the share link) always pass: a same-origin
         # call's Origin host equals the Host header it arrives with, and
         # PUBLIC_BASE_URL names this engine explicitly. Without this, adding
@@ -4517,7 +4558,13 @@ async def _resolve_pk(request: Request):
             origin.split("://", 1)[-1] == own_host
             or origin == os.environ.get("PUBLIC_BASE_URL", "").rstrip("/").lower()
         )
-        if not is_self and origin not in [o.rstrip("/").lower() for o in origins]:
+        # No list yet: pages on the developer's own machine, so a snippet
+        # can be tried before the site is live, and no real website.
+        listed = (
+            origin in [o.rstrip("/").lower() for o in origins] if origins
+            else _is_local_origin(origin)
+        )
+        if not is_self and not listed:
             raise HTTPException(403, "origin not allowed for this key")
     return row
 
@@ -4607,6 +4654,7 @@ _ip_hour_limiter = _SlidingLimiter(
     int(os.environ.get("PUBLIC_SESSION_RATE_PER_IP_PER_HOUR", "30")), window_s=3600.0
 )
 _login_limiter = _SlidingLimiter(10)
+_pdf_limiter = _SlidingLimiter(20)  # rendering a PDF is CPU-bound
 
 
 def _client_ip(request: Request) -> str:
@@ -4744,6 +4792,8 @@ async def public_itinerary(artifact_id: uuid.UUID, request: Request):
     )
     if row is None:
         raise HTTPException(404, "unknown itinerary for this key")
+    if _link_expired(row["updated_at"]):
+        raise HTTPException(410, "this itinerary link has expired")
     return {
         "artifact_id": str(artifact_id),
         "title": row["title"],
@@ -4838,7 +4888,10 @@ async def embed_page(public_key: str):
             "This assistant is unavailable.</body>",
             status_code=404,
         )
-    origins = " ".join(json.loads(row["allowed_origins"]))
+    # The same rule as _resolve_pk: no list means local test pages only.
+    origins = " ".join(json.loads(row["allowed_origins"])) or (
+        "http://localhost:* http://127.0.0.1:*"
+    )
     page = config.BACKEND_DIR.parent / "frontend" / "dist" / "widget" / "widget.html"
     if not page.is_file():
         return HTMLResponse("widget not built", status_code=503)
@@ -4848,12 +4901,43 @@ async def embed_page(public_key: str):
         headers={
             "Cache-Control": "no-store",  # revocation must bite instantly
             "Referrer-Policy": "no-referrer",
-            # Empty allowlist = dev mode: any site may frame it.
-            "Content-Security-Policy":
-                f"frame-ancestors 'self' {origins}" if origins
-                else "frame-ancestors *",
+            "Content-Security-Policy": f"frame-ancestors 'self' {origins}",
         },
     )
+
+
+def _page_csp() -> str:
+    """The builder page's policy: scripts only from this server, plus the
+    inline theme script in index.html, allowed by its hash. connect-src is
+    open because LiveKit's address is per install and not known here."""
+    index = config.BACKEND_DIR.parent / "frontend" / "dist" / "index.html"
+    html = index.read_text() if index.is_file() else ""
+    hashes = "".join(
+        " 'sha256-%s'" % base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
+        for s in re.findall(r"<script>(.*?)</script>", html, re.DOTALL)
+    )
+    return (
+        f"default-src 'self'; script-src 'self'{hashes}; worker-src 'self' blob:;"
+        " style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:;"
+        " font-src 'self' data:; media-src 'self' blob: data:;"
+        " connect-src 'self' ws: wss: http: https:; object-src 'none';"
+        " base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+    )
+
+
+_PAGE_CSP = _page_csp()
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    """Defaults for every response. A route that sets its own (the widget
+    page's frame-ancestors, the itinerary's stricter policy) keeps them."""
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if resp.headers.get("content-type", "").startswith("text/html"):
+        resp.headers.setdefault("Content-Security-Policy", _PAGE_CSP)
+    return resp
 
 
 # Added AFTER CORSMiddleware -> runs OUTSIDE it (Starlette: last added is

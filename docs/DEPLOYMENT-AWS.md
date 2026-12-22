@@ -176,7 +176,7 @@ curl -s https://$IP.sslip.io/api/setup/status \
 
 ## 8. Deploy an agent from your laptop
 
-Local builder → agent → Preview → **Publish & deploy** → *Deploy to a live engine*: pick your saved engine from the dropdown (or, the first time, choose *Enter URL and token manually* and paste `https://<ip-dashes>.sslip.io` plus the admin token), fill **Websites allowed to embed** with the customer domains (empty = any site, dev only), then **Deploy to engine**.
+Local builder → agent → Preview → **Publish & deploy** → *Deploy to a live engine*: pick your saved engine from the dropdown (or, the first time, choose *Enter URL and token manually* and paste `https://<ip-dashes>.sslip.io` plus the admin token), fill **Websites allowed to embed** with the customer domains (empty = no website can embed it, only `localhost` test pages and the share link), then **Deploy to engine**.
 
 The share link and `<script>` snippet that appear now point at the engine and work on any website. Copy them right away: they are shown once. Tip: save the engine as a connection (Deployments → Source → Add engine) and it also appears in that dropdown, plus you get the engine's deployments, conversations and dashboard from your builder. Pushed documents re-ingest on the engine (a PDF takes a minute or two; knowledge answers may lag the very first calls). Re-deploying after local edits keeps the same key, so pasted snippets keep working.
 
@@ -267,7 +267,7 @@ admin token" until that is done.
 
 - [ ] Elastic IP allocated and associated (not the auto-assigned one)
 - [ ] SSH (port 22) tightened from Anywhere to **My IP** in the security group (remember this disables the browser Connect button; keep the .pem)
-- [ ] **Allowed websites** locked to the real customer domains (never empty in production)
+- [ ] **Allowed websites** locked to the real customer domains (while it is empty, no website can show the widget)
 - [ ] Call caps reviewed for the expected traffic (defaults: 3 concurrent, 100/day, 600 s per call; change via `PATCH /api/agents/<id>/deployment` or the builder)
 - [ ] Provider keys set on the engine and verified via `/api/setup/status`
 - [ ] The GitHub clone token deleted

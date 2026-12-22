@@ -49,9 +49,10 @@ import db
 
 logger = logging.getLogger("itinerary_email")
 
-# The on-page action bar: a button whose href is filled in by JavaScript
-# from the current location. In an inbox it points at nothing.
-_ACTIONS = re.compile(r"<div class=\"actions\">.*?</div>\s*<script>.*?</script>",
+# The on-page action bar: a button whose address is filled in when the page
+# is served. In an inbox it points at nothing. Pages stored by older builds
+# filled it in with a script instead.
+_ACTIONS = re.compile(r"<div class=\"actions\">.*?</div>(?:\s*<script>.*?</script>)?",
                       re.DOTALL)
 _BODY_END = "</div>\n</body>"
 _GCAL = "https://calendar.google.com/calendar/render"
