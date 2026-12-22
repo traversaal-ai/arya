@@ -12,6 +12,7 @@ import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
 import { IndustryIcon } from "../components/AppIcons.jsx";
 import { useFocusTrap } from "../focus.js";
+import { safeHref } from "../safeHref.js";
 
 /* Every published agent in one dashboard, per source.
 
@@ -194,8 +195,9 @@ export default function Deployments({ onBack, onOpen }) {
         Live <em>deployments</em>
       </h1>
       <p className="sub">
-        Every published agent and the websites allowed to embed it. Local
-        rows are test deployments; the real ones live on your engines.
+        Every published agent and the websites allowed to use it. Agents
+        listed under Local are for testing on this computer; the ones your
+        customers use run on your engines.
       </p>
 
       {/* Always visible, so the screen has one consistent shape whether
@@ -260,11 +262,10 @@ export default function Deployments({ onBack, onOpen }) {
 
       {data && deployments.length === 0 && !remote && (
         <p className="sub">
-          Nothing is published yet. Publishing an agent mints a restricted
-          public key (<code>pk_…</code>) that can only start calls with that
-          one agent; you paste a single line of script on your website and
-          it's live. A builder running on localhost can't serve a real
-          website, so you'll want an engine first:{" "}
+          Nothing is published yet. When you publish an agent, you get a
+          short piece of code to paste into your website, and visitors can
+          talk to the agent there. To reach real visitors, the agent has to
+          run on an online server, which Arya calls an engine:{" "}
           <a className="chip chip-btn" href="#/docs/deployment">
             Read the engine setup guide
           </a>
@@ -272,8 +273,8 @@ export default function Deployments({ onBack, onOpen }) {
       )}
       {data && deployments.length === 0 && remote && (
         <p className="sub">
-          Nothing is published on this engine yet. Open an agent's Share &
-          embed screen on this builder and push it to {engine?.name}.
+          Nothing is published on this engine yet. Open an agent's Publish &
+          deploy screen on this builder and deploy it to {engine?.name}.
         </p>
       )}
 
@@ -288,6 +289,9 @@ export default function Deployments({ onBack, onOpen }) {
                     <IndustryIcon value={d.agent_industry} size={15} />
                   </span>
                   {d.orphaned ? <i>Agent deleted</i> : d.agent_name}
+                  {d.business_name && (
+                    <span className="doc-when"> · {d.business_name}</span>
+                  )}
                 </span>
                 <span
                   className={
@@ -307,13 +311,13 @@ export default function Deployments({ onBack, onOpen }) {
                 >
                   Manage
                 </button>
-                {d.status === "active" && !d.public_base_is_local && (
+                {d.status === "active" && !d.public_base_is_local && safeHref(d.share_url) && (
                   /* "View live", not "Preview": Preview means the local
                      review screen everywhere else in the app, and one word
                      with two meanings is worse than a longer label. */
                   <a
                     className="btn ghost slim"
-                    href={d.share_url}
+                    href={safeHref(d.share_url)}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -350,11 +354,14 @@ export default function Deployments({ onBack, onOpen }) {
                     <IndustryIcon value={a.industry} size={15} />
                   </span>
                   {a.name}
+                  {a.business_name && (
+                    <span className="doc-when"> · {a.business_name}</span>
+                  )}
                 </span>
                 {remote ? (
                   <>
                     <span className="doc-when">
-                      push it from your local builder to publish here
+                      deploy it from your local builder to publish it here
                     </span>
                     {/* The only way to clear an agent off an engine. Lives
                         here, on the engine's own screen, rather than riding

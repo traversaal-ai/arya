@@ -1,6 +1,7 @@
 import Icon from "./Icon.jsx";
 import InfoIcon from "./InfoIcon.jsx";
 import { inline } from "./Markdown.jsx";
+import { safeLink } from "../safeHref.js";
 
 /* One connector TYPE on the Options screen (Google Calendar, Custom MCP
    server): its saved connections as rows, each with a status chip, Test /
@@ -75,10 +76,10 @@ export default function ConnectorCard({
                   ))}
                 </ol>
               )}
-              {type.docs_link && (
+              {safeLink(type.docs_link) && (
                 <>
                   <br />
-                  <a href={type.docs_link} target="_blank" rel="noreferrer">
+                  <a href={safeLink(type.docs_link)} target="_blank" rel="noreferrer">
                     Step-by-step guide
                   </a>
                 </>
@@ -248,21 +249,25 @@ export default function ConnectorCard({
                           </div>
                         </>
                       )}
-                      <label className="check-row" htmlFor={`public-${c.id}`} style={{ marginTop: 6 }}>
-                        <input
-                          id={`public-${c.id}`}
-                          type="checkbox"
-                          checked={publicOn}
-                          onChange={(e) => onPublic(c, e.target.checked)}
-                        />
-                        <span>
-                          <b>Allow in public embed sessions</b>
-                          <span className="check-hint">
-                            {" "}Visitors on your website can trigger the selected tools.
-                            Leave off if any of them can create or change data.
+                      {/* The server never gives a visitor free SQL, so a
+                          database has nothing to allow here. */}
+                      {c.type !== "postgres" && (
+                        <label className="check-row" htmlFor={`public-${c.id}`} style={{ marginTop: 6 }}>
+                          <input
+                            id={`public-${c.id}`}
+                            type="checkbox"
+                            checked={publicOn}
+                            onChange={(e) => onPublic(c, e.target.checked)}
+                          />
+                          <span>
+                            <b>Allow in public embed sessions</b>
+                            <span className="check-hint">
+                              {" "}Visitors on your website can trigger the selected tools.
+                              Leave off if any of them can create or change data.
+                            </span>
                           </span>
-                        </span>
-                      </label>
+                        </label>
+                      )}
                       {/* Stated, not offered. The sample desk and the real
                           system define the same tool names, and the sample
                           one wins the dedupe, so leaving both on meant

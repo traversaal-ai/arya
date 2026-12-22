@@ -989,6 +989,7 @@ async def list_deployments(request: Request):
             agent_name=(agent or {}).get("name"),
             agent_icon=(agent or {}).get("icon"),
             agent_industry=(agent or {}).get("industry"),
+            business_name=(agent or {}).get("business_name"),
             # Agent JSON deleted by hand (delete_agent revokes first, so
             # this is rare). The public API 410s for such a key, so it has
             # to stay visible and revocable rather than silently hidden.

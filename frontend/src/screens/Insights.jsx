@@ -18,6 +18,7 @@ import ConvDetail, {
   evalScore,
   scoreClass,
 } from "../components/ConvDetail.jsx";
+import { agentLabel } from "../agentNames.js";
 import ErrorNote from "../components/ErrorNote.jsx";
 import InfoIcon from "../components/InfoIcon.jsx";
 import RangeControls from "../components/trends/RangeControls.jsx";
@@ -201,8 +202,11 @@ function localDay(offsetDays = 0) {
 export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
   const [agents, setAgents] = useState([]);
   // Arriving with an agent in context (e.g. from its call window) starts
-  // filtered to that agent — its numbers, not everything's.
-  const [agentId, setAgentId] = useState(initialAgentId);
+  // filtered to that agent — its numbers, not everything's. Only once it is
+  // known to be saved: an agent still being built has no numbers, and
+  // filtering on it showed an empty dashboard under the label "All agents".
+  const [agentId, setAgentId] = useState("");
+  const [ready, setReady] = useState(!initialAgentId);
   // Inclusive local-day range; same day twice = just that day. The
   // browser's timezone offset rides with the request so the server maps
   // these to its UTC storage correctly.
@@ -236,14 +240,21 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
 
   useEffect(() => {
     getAgents()
-      .then((list) => setAgents(list || []))
-      .catch(() => {}); // the filter degrades to "All agents" only
+      .then((list) => {
+        setAgents(list || []);
+        if ((list || []).some((a) => a.id === initialAgentId)) {
+          setAgentId(initialAgentId);
+        }
+      })
+      .catch(() => {}) // the filter degrades to "All agents" only
+      .finally(() => setReady(true));
     // Agent ids survive a push unchanged, so the same agent filter works
     // against an engine too.
     listEngines().then(setEngines).catch(() => {});
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(() => {
+    if (!ready) return;
     setErr("");
     setData(null);
     (source
@@ -251,13 +262,14 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
       : getInsights(agentId, range))
       .then(setData)
       .catch((e) => setErr(`Couldn't load insights: ${e.message}`));
-  }, [agentId, range, source]);
+  }, [agentId, range, source, ready]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   const loadTrends = useCallback(() => {
+    if (!ready) return undefined;
     setTrendErr("");
     setTrend(null);
     setBreakdown(null);
@@ -280,13 +292,30 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
     return () => {
       live = false;
     };
-  }, [agentId, range, source, bucket]);
+  }, [agentId, range, source, bucket, ready]);
 
   useEffect(() => loadTrends(), [loadTrends]);
 
   function selectTab(k) {
     setTab(k);
     writeTab(k);
+  }
+
+  // The keyboard pattern for tabs: one Tab stop for the strip, arrows (and
+  // Home/End) to move along it.
+  function onTabKey(e) {
+    const keys = visibleTabs.map(([k]) => k);
+    const at = keys.indexOf(tabOn);
+    const to = {
+      ArrowRight: (at + 1) % keys.length,
+      ArrowLeft: (at - 1 + keys.length) % keys.length,
+      Home: 0,
+      End: keys.length - 1,
+    }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    selectTab(keys[to]);
+    document.getElementById(`ins-tab-${keys[to]}`)?.focus();
   }
 
   // Chart click: open the Conversations tab narrowed to the calls in that
@@ -380,7 +409,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
       <Stat
         key="refusals"
         label="Turned away"
-        info={`Visitors who tried to call and were refused. "All lines busy" and "daily limit" mean your caps on Share and embed were full; raise them if this keeps happening. "Too many attempts" is the abuse guard slowing down a single source of rapid-fire attempts.`}
+        info={`Visitors who tried to call and were refused. "All lines busy" and "daily limit" mean the limits you set on Publish & deploy were reached; raise them if this keeps happening. "Too many attempts" is the abuse guard slowing down a single source of rapid-fire attempts.`}
         value={data.refusals.total}
         sub={
           [
@@ -439,7 +468,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             <BarsCard
               key="endings"
               label="How calls end"
-              info="Caller ended: pressed End or closed the tab. Ended after silence: nobody spoke for 3 minutes. Hit the time limit: reached the maximum call length. Connection lost: dropped without a goodbye. Unknown: nothing was recorded (older calls, server restarts)."
+              info="Caller ended: pressed End or closed the tab. Ended after silence: nobody spoke for the time set in Edit agent (3 minutes unless you changed it). Hit the time limit: reached the maximum call length. Connection lost: dropped without a goodbye. Unknown: nothing was recorded (older calls, server restarts)."
               rows={endings.map(([k, n]) => ({ key: k, name: endingLabel(k), value: n, text: n }))}
             />
           );
@@ -563,6 +592,10 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             key={k}
             type="button"
             role="tab"
+            id={`ins-tab-${k}`}
+            aria-controls="ins-panel"
+            tabIndex={tabOn === k ? 0 : -1}
+            onKeyDown={onTabKey}
             className={`ins-tab${tabOn === k ? " on" : ""}`}
             aria-selected={tabOn === k}
             onClick={() => selectTab(k)}
@@ -605,7 +638,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
           <option value="">All agents</option>
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
-              {a.name}
+              {agentLabel(a, agents)}
             </option>
           ))}
         </select>
@@ -643,6 +676,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
         onBucket={setBucket}
       />
 
+      <div id="ins-panel" role="tabpanel" aria-labelledby={`ins-tab-${tabOn}`}>
       {err && <ErrorNote message={err} onRetry={load} />}
       {!data && !err && <div className="spin" />}
 
@@ -742,6 +776,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
           </div>
         </>
       )}
+      </div>
 
       <div className="btn-row">
         <button className="btn ghost" onClick={onBack}>

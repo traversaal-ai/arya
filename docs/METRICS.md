@@ -54,8 +54,8 @@ How to read the stage bar: the four segments are drawn in proportion to their p5
 |---|---|---|---|
 | Calls, average length, turns per call | Volume and shape of traffic in the window | `conversations` and `messages` | Insights cards |
 | Interrupted | Share of voice calls (only those recorded after the flag was introduced; older calls are left out, not counted as zero) where the caller cut the agent off mid-reply, and the total count. Some is normal; a high share means replies run too long; near zero next to many "ended after silence" calls means callers never get a word in | `interrupted` flag the SDK sets on the agent's message | Insights "Interrupted" card; "cut off" mark under the reply; count in the transcript stats line |
-| How calls end | Caller ended, ended after silence (3-minute inactivity watchdog), hit the time limit, connection lost, ended by an error (a model kept failing, or the call could not be set up), unknown | `ended_reason` stamped by the API, the worker's watchdog, and the LiveKit disconnect reason | Insights "How calls end"; transcript header |
-| Turned away | Visitors refused by the simultaneous-calls cap, the daily cap, or the rate limiter | `session_refusals`, aggregated per minute | Insights "Turned away"; "Refused today" on Share and embed |
+| How calls end | Caller ended, ended after silence (inactivity watchdog, 3 minutes unless changed in Edit agent), hit the time limit, connection lost, ended by an error (a model kept failing, or the call could not be set up), unknown | `ended_reason` stamped by the API, the worker's watchdog, and the LiveKit disconnect reason | Insights "How calls end"; transcript header |
+| Turned away | Visitors refused by the simultaneous-calls cap, the daily cap, or the rate limiter | `session_refusals`, aggregated per minute | Insights "Turned away"; "Refused today" on Deploy agent |
 | Text sessions | Typed chats in the window, excluded from every speed number | No answer carries voice timings | Insights, under Response speed; transcript stats line |
 
 ## 5. Knowledge base
@@ -148,7 +148,7 @@ The dashboard is split into tabs, each a few cards and charts. Overview is what 
 
 **Document references** counts every lookup that injected a document, whether or not the answer then used it, so it reads against the Documents cited list: a document retrieved often and cited rarely is being pulled in for questions it does not answer.
 
-**Error rate** is one number for "something is wrong": failed tool calls, knowledge-base errors and timeouts, failed evaluation runs, and calls that ended as connection lost, divided by answers plus lookups plus tool calls in the same bucket. A bucket with nothing in it has no rate (a gap), not 0%.
+**Error rate** is one number for "something is wrong": failed tool calls, knowledge-base errors and timeouts, failed evaluation runs, calls that ended as connection lost, and pipeline errors (speech-to-text, model or voice requests that failed), divided by answers plus lookups plus tool calls plus those failed requests in the same bucket. A bucket with nothing in it has no rate (a gap), not 0%.
 
 **Non-engaged calls** are calls with fewer than two caller turns (a greeting and a hangup). They are counted on the Calls card but are not yet excluded from the averages.
 

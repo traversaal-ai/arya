@@ -6,6 +6,7 @@ import OptionCards from "./OptionCards.jsx";
 import SourceCards from "./SourceCards.jsx";
 import SuggestionChips from "./SuggestionChips.jsx";
 import { sendTyped } from "./ChatInput.jsx";
+import { safeHref } from "../safeHref.js";
 import { withWrittenAddresses } from "../spokenEmail.js";
 
 const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
@@ -489,13 +490,13 @@ export default function Transcript({
           </div>
         </div>
       )}
-      {artifact?.ready && (
+      {artifact?.ready && safeHref(artifact.url, window.location.origin) && (
         <div className="itin-cta">
           {/* A small document card rather than an emoji chip: icon, the
               document's title, and what tapping it does. */}
           <a
             className="itin-card"
-            href={new URL(artifact.url, window.location.origin).href}
+            href={safeHref(artifact.url, window.location.origin)}
             target="_blank"
             rel="noreferrer"
           >

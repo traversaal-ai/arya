@@ -6,7 +6,8 @@ import TrendChart from "./TrendChart.jsx";
 
    Errors is the composite from the series endpoint (failed tool calls,
    knowledge-base errors and timeouts, failed eval runs, connection-lost
-   endings, over answers plus lookups plus tool calls). The live "Open now"
+   endings, pipeline errors, over answers plus lookups plus tool calls plus
+   the failed pipeline requests). The live "Open now"
    count against the cap lives on the Publish screen; the Calls tab's
    Simultaneous calls chart covers it over time.                           */
 

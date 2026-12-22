@@ -8,7 +8,7 @@ web widget uses. Nothing about the agent itself changes.
 A channel is not a connector. Connectors are the agent reaching out to
 something (a calendar, a database). A channel is a customer arriving.
 That is why channels live on **Publish and deploy**, next to the share
-link, rather than in Options.
+link, and not under Edit agent.
 
 ## What you need from Meta
 
@@ -143,7 +143,7 @@ see them.
 
 Transcription and spoken replies use the agent's own provider: OpenAI,
 Groq and the local stack over their speech routes, Gemini through Google's
-API in the voice chosen on Options. With expressive delivery switched on
+API in the voice chosen in Edit agent. With expressive delivery switched on
 for a Gemini agent, each spoken reply is given the agent's expressive
 settings as a direction ("say this warmly, without fillers"), the nearest
 a plain-text reply can get to the call pipeline's expressive mode.

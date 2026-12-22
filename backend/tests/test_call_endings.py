@@ -12,7 +12,6 @@ import json
 import time
 import types
 
-import pytest
 from livekit import rtc
 from livekit.agents import llm as lk_llm
 
@@ -194,9 +193,6 @@ async def test_the_time_limit_ends_a_quiet_call(monkeypatch, tmp_path):
     assert out.saved["ended_reason"] == "time_limit"
 
 
-@pytest.mark.xfail(raises=AssertionError, strict=False, reason=(
-    "point 35: the limit is only checked once the caller has gone quiet."
-    " Remove this mark when that fix is merged."))
 async def test_the_time_limit_ends_a_call_that_never_goes_quiet(monkeypatch, tmp_path):
     out = await run_call(monkeypatch, tmp_path, inactivity_s=60, cap_s=100,
                          max_s=400, caller=lambda s, _: s.caller_says())

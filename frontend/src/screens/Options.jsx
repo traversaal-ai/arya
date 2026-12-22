@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   addConnection, checkLocalEndpoint, deleteConnection, generatePrompt,
-  getConnectors, getModels, getSetupStatus, listConnections, setKeys,
+  getAgents, getConnectors, getModels, getSetupStatus, listConnections, setKeys,
   startConnectionOauth, testConnection, websiteContext,
 } from "../api.js";
-import { storeCfg } from "../router.js";
+import { nameTakenBy } from "../agentNames.js";
+import { fillVars, unfillVars } from "../promptVars.js";
+import { storeCfg, storeOptions } from "../router.js";
 import KbUpload from "../components/KbUpload.jsx";
 import InfoIcon from "../components/InfoIcon.jsx";
 import StepDots from "../components/StepDots.jsx";
@@ -71,6 +73,25 @@ const EVAL_JUDGES = [
   { id: "coherence", label: "Consistency", hint: "does not contradict itself across the conversation" },
   { id: "tool_use", label: "Tool usage", hint: "used web search and other tools correctly (skipped on conversations without tools)" },
 ];
+
+// Embedding profiles by what the choice means to an owner. An id added to
+// the catalog later falls back to the catalog's own label.
+const SEARCH_INDEX_LABEL = {
+  nomic: "Built in (free, runs on this server)",
+  openai: "OpenAI (needs an OpenAI API key)",
+};
+
+// Caller languages, as the codes the worker passes on (stt.language).
+const CALLER_LANGUAGES = [
+  ["en", "English"], ["ar", "Arabic"], ["zh", "Chinese"], ["nl", "Dutch"],
+  ["fr", "French"], ["de", "German"], ["hi", "Hindi"], ["it", "Italian"],
+  ["ja", "Japanese"], ["ko", "Korean"], ["pt", "Portuguese"],
+  ["es", "Spanish"], ["tr", "Turkish"], ["ur", "Urdu"],
+];
+
+// Same limits as config.validate (SILENCE_MIN_S / SILENCE_MAX_S).
+const SILENCE_MIN_S = 30;
+const SILENCE_MAX_S = 1800;
 
 const JUDGE_PROVIDER_LABEL = { openai: "OpenAI", groq: "Groq", gemini: "Gemini" };
 
@@ -331,6 +352,7 @@ function LocalStageBox({ label, stage, url, model, onUrl, onModel, checkState, o
 // Edit agent lands with the panel the problems live in already open.
 export default function Options({
   cfg,
+  savedName = "", // the name this agent had before this visit
   mode = "create",
   onBack,
   onDone,
@@ -422,7 +444,21 @@ export default function Options({
   const [openers, setOpeners] = useState(
     (Array.isArray(cfg.openers) ? cfg.openers : []).join("\n")
   );
+  // Call settings that had no screen: they could only be set by editing the
+  // agent's JSON file.
+  const [language, setLanguage] = useState(cfg.stt?.language || "en");
+  const [listenFor, setListenFor] = useState(
+    (cfg.stt?.vocabulary || []).join(", ")
+  );
+  const [silence, setSilence] = useState(
+    String(cfg.session?.inactivity_timeout_s ?? 180)
+  );
+  // The other saved agents, to stop two of them sharing one name.
+  const [savedAgents, setSavedAgents] = useState([]);
   const [busy, setBusy] = useState(false);
+  // State lands a render later, so a double click could start Continue
+  // twice; this ref closes that gap.
+  const goingRef = useRef(false);
   const [guard, setGuard] = useState(null); // null | "continue" | "back"
   const [err, setErr] = useState("");
   // Advanced settings disclosure: closed by default, opened by the user, or
@@ -487,6 +523,12 @@ export default function Options({
   const openersId = useId();
   const openersHintId = useId();
   const evalProvId = useId();
+  const nameErrId = useId();
+  const languageId = useId();
+  const listenId = useId();
+  const listenHintId = useId();
+  const silenceId = useId();
+  const silenceHintId = useId();
 
   const loadSetup = useCallback(
     () =>
@@ -530,6 +572,11 @@ export default function Options({
   useEffect(() => {
     loadSetup();
   }, [loadSetup]);
+
+  // Best effort: without the list the duplicate check just stays quiet.
+  useEffect(() => {
+    getAgents().then((list) => setSavedAgents(list || [])).catch(() => {});
+  }, []);
 
   useEffect(() => {
     loadModels();
@@ -664,7 +711,7 @@ export default function Options({
       const r = await websiteContext(url, instructions);
       if (!r.ok) {
         setSiteNote(
-          `Couldn't read ${url}: ${r.error || "fetch failed"}. The prompt is unchanged.`
+          `Couldn't read ${url}: ${r.error || "fetch failed"}. Nothing was changed.`
         );
         return;
       }
@@ -679,14 +726,14 @@ export default function Options({
         setWebsite(r.url || url);
         setWebsiteContextText(r.text || "");
         setSiteNote(
-          `Prompt updated with ${host}. Press ${mode === "edit" ? "Update" : "Continue"} to save.`
+          `Text from ${host} added to the instructions. Press ${mode === "edit" ? "Update" : "Continue"} to save.`
         );
       } else {
         setWebsiteContextText("");
-        setSiteNote("Website removed from the prompt.");
+        setSiteNote("Website text removed from the instructions.");
       }
     } catch (e) {
-      setSiteNote(`Couldn't update the prompt: ${e.message}`);
+      setSiteNote(`Couldn't update the instructions: ${e.message}`);
     } finally {
       setSiteBusy(false);
     }
@@ -886,10 +933,26 @@ export default function Options({
     }
   }
 
+  const silenceOk =
+    /^\d+$/.test(silence.trim()) &&
+    Number(silence) >= SILENCE_MIN_S &&
+    Number(silence) <= SILENCE_MAX_S;
+
   function currentCfg() {
     const next = {
       ...base,
       provider,
+      stt: {
+        ...base.stt,
+        language,
+        vocabulary: listenFor.split(",").map((s) => s.trim()).filter(Boolean),
+      },
+      session: {
+        ...base.session,
+        inactivity_timeout_s: silenceOk
+          ? Number(silence)
+          : base.session?.inactivity_timeout_s ?? 180,
+      },
       rag: { ...base.rag, enabled: ragOn, embedding_profile: embProfile },
       search: { provider: searchProv },
       tools: { ...base.tools, web_search: searchOn },
@@ -923,7 +986,7 @@ export default function Options({
     if (provider === "openai") {
       // Guard against blank state (e.g. /api/models never resolved) —
       // never write an empty model id over a real one.
-      next.stt = { ...base.stt, ...(sttModel ? { model: sttModel } : {}) };
+      next.stt = { ...next.stt, ...(sttModel ? { model: sttModel } : {}) };
       next.llm = { ...base.llm, ...(llmModel ? { model: llmModel } : {}) };
       next.tts = {
         ...base.tts,
@@ -968,7 +1031,20 @@ export default function Options({
     return next;
   }
 
+  // Keep the edits through a refresh. Runs after every render and writes
+  // only when something changed.
+  const draftRef = useRef("");
+  useEffect(() => {
+    const draft = currentCfg();
+    const json = JSON.stringify(draft);
+    if (json === draftRef.current) return;
+    draftRef.current = json;
+    storeOptions({ draft });
+  });
+
   async function proceed() {
+    if (goingRef.current) return;
+    goingRef.current = true;
     setGuard(null);
     setBusy(true);
     setErr("");
@@ -978,6 +1054,7 @@ export default function Options({
     } catch (e) {
       setErr(e.message);
     } finally {
+      goingRef.current = false;
       setBusy(false);
     }
   }
@@ -1002,6 +1079,14 @@ export default function Options({
   }
 
   const hasKey = (name) => saved[name] || pending[name];
+
+  // Two agents with one name cannot be told apart in Deployments, the
+  // Dashboard or Conversations. An agent that already shares its name keeps
+  // working and only sees the note; a new name has to be free.
+  const twin = nameTakenBy(savedAgents, name, cfg.id);
+  const nameKept =
+    mode === "edit" && name.trim().toLowerCase() === savedName.trim().toLowerCase();
+  const nameBlocked = !!twin && !nameKept;
 
   // ── Advanced settings disclosure ────────────────────────────────────────
   // Collapsed by default, even in edit mode with abilities on: unfolding
@@ -1036,7 +1121,7 @@ export default function Options({
     advProblems.push({ section: "memory", text: "Memory is on but the Mem0 API key is missing." });
   }
   if (setupLoaded && ragOn && !!embKeyName && !hasKey(embKeyName)) {
-    advProblems.push({ section: "rag", text: `Documents are on but the ${embKeyName} key for embeddings is missing.` });
+    advProblems.push({ section: "rag", text: `Documents are on but the ${JUDGE_PROVIDER_LABEL[embKeyName] || embKeyName} API key for searching them is missing.` });
   }
   if (setupLoaded && evalsOn) {
     if (judge === "local") {
@@ -1065,14 +1150,17 @@ export default function Options({
       } else if (!a.allowed_tools?.length) {
         advProblems.push({ section: "connectors", text: `${name} is attached but has no tools ticked.` });
       } else if (!!k && !(hasKey(k.client_id) && hasKey(k.client_secret))) {
-        advProblems.push({ section: "connectors", text: `${name} needs its OAuth client id and secret.` });
+        advProblems.push({ section: "connectors", text: `${name} needs its client ID and secret.` });
       }
     }
+  }
+  if (!silenceOk) {
+    advProblems.push({ section: "call", text: `The silence limit must be between ${SILENCE_MIN_S} and ${SILENCE_MAX_S} seconds.` });
   }
   // The (hidden) required prompt was blanked by hand. `cfg.instructions`
   // keeps the custom path collapsed while generatePrompt is still running.
   if (!instructions.trim() && !!cfg.instructions) {
-    advProblems.push({ section: "prompt", text: "The system prompt is empty." });
+    advProblems.push({ section: "prompt", text: "The instructions are empty." });
   }
   const sectionTag = (id, label = "needs attention") =>
     advProblems.some((p) => p.section === id) ? (
@@ -1106,10 +1194,10 @@ export default function Options({
         Name your agent and <em>pick a voice provider</em>
       </h1>
       <p className="sub">
-        Two things to fill in, one key to paste. Everything else lives under
-        Advanced settings. Keys are stored on your machine only.
+        Fill in two names and paste one key. Everything else is under Advanced
+        settings. Keys are stored on your own server only.
       </p>
-      {cfg.template_id === "custom" && <StepDots total={5} current={4} />}
+      {mode !== "edit" && <StepDots total={5} current={4} />}
 
       {/* Core flow, deliberately short: identity, then the provider and its
           key. Everything technical sits under the Advanced disclosure
@@ -1126,7 +1214,16 @@ export default function Options({
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g. Aria"
+          aria-invalid={nameBlocked}
+          aria-describedby={twin ? nameErrId : undefined}
         />
+        {twin && (
+          <div className="hint warn" id={nameErrId} role={nameBlocked ? "alert" : undefined}>
+            {nameBlocked
+              ? `You already have an agent called "${twin.name}"${twin.business_name ? ` for ${twin.business_name}` : ""}. Choose a different name.`
+              : `Another agent${twin.business_name ? ` (${twin.business_name})` : ""} has this name too. A different name makes them easier to tell apart.`}
+          </div>
+        )}
       </div>
 
       <div className="field">
@@ -1142,10 +1239,9 @@ export default function Options({
       </div>
       <div className="field">
         <div className="hint" style={{ marginTop: -10 }}>
-          Printed on documents the agent produces (e.g. the travel
-          itinerary) and filled into the prompt and first message wherever
-          they use <code>{"{business_name}"}</code>, on every conversation. Renaming
-          here follows through automatically.
+          The agent uses these names when it speaks and on documents it
+          writes, such as a travel itinerary. If you change a name here, the
+          first message and the instructions use the new one.
         </div>
       </div>
 
@@ -1157,15 +1253,20 @@ export default function Options({
           id={greetingId}
           className="input"
           aria-describedby={greetingHintId}
-          value={greeting}
-          onChange={(e) => setGreeting(e.target.value)}
+          // Shown with the names filled in, stored with the variables, so a
+          // rename above still changes it.
+          value={fillVars(greeting, { name, business: { business_name: businessName } })}
+          onChange={(e) =>
+            setGreeting(
+              unfillVars(e.target.value, { name, business: { business_name: businessName } })
+            )
+          }
           placeholder="e.g. Thank you for calling New Fitness Gym! How can I help you today?"
         />
         <div className="hint" id={greetingHintId}>
-          Spoken word-for-word when the conversation starts. Leave empty and the
-          agent improvises a greeting from its prompt instead. Optional
-          variables, filled from the fields above:{" "}
-          <code>{"{agent_name}"}</code> and <code>{"{business_name}"}</code>.
+          The agent says exactly this when a conversation starts. Leave it
+          empty and the agent greets callers in its own words. The agent and
+          business names change here when you change them above.
         </div>
       </div>
 
@@ -1176,7 +1277,7 @@ export default function Options({
         <textarea
           id={openersId}
           className="textarea"
-          rows={3}
+          rows={4}
           aria-describedby={openersHintId}
           value={openers}
           onChange={(e) => setOpeners(e.target.value)}
@@ -1224,17 +1325,17 @@ export default function Options({
           title="OpenAI"
           info={
               <InfoIcon>
-                OpenAI based STT, LLM and TTS. To get the key:
+                OpenAI listens, thinks and speaks for your agent. To get a key:
                 <ol>
                   <li>
-                    Login to{" "}
+                    Log in to{" "}
                     <a href="https://platform.openai.com/" target="_blank" rel="noreferrer">
                       platform.openai.com
                     </a>
                   </li>
                   <li>Go to API keys</li>
-                  <li>Create a new secret key, set it's name and save it</li>
-                  <li>Copy the API key and paste in the box</li>
+                  <li>Create a new secret key, give it a name and save it</li>
+                  <li>Copy the API key and paste it in the box</li>
                 </ol>
               </InfoIcon>
           }
@@ -1270,18 +1371,18 @@ export default function Options({
           title="Groq"
           info={
               <InfoIcon>
-                Whisper ears, GPT-OSS 120B brain, Orpheus voice: all open
-                models on Groq's free tier, very fast, one key.
+                Open models hosted by Groq. Very fast, with a free tier, and
+                one key covers everything. To get a key:
                 <ol>
                   <li>
-                    Login to{" "}
+                    Log in to{" "}
                     <a href="https://console.groq.com/" target="_blank" rel="noreferrer">
                       console.groq.com
                     </a>
                   </li>
                   <li>Go to API Keys</li>
                   <li>Create a new API key and save it</li>
-                  <li>Copy the API key and paste in the box</li>
+                  <li>Copy the API key and paste it in the box</li>
                 </ol>
               </InfoIcon>
           }
@@ -1314,19 +1415,19 @@ export default function Options({
           title="Gemini"
           info={
               <InfoIcon>
-                Google ears, brain and voice behind one key. Streaming
-                transcription, and the Gemini TTS voices are the most
-                expressive of the hosted options.
+                Google listens, thinks and speaks for your agent, with one
+                key. Its voices are the most expressive of the hosted
+                options. To get a key:
                 <ol>
                   <li>
-                    Login to{" "}
+                    Log in to{" "}
                     <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
                       aistudio.google.com
                     </a>
                   </li>
                   <li>Go to API keys</li>
                   <li>Create an API key and save it</li>
-                  <li>Copy the API key and paste in the box</li>
+                  <li>Copy the API key and paste it in the box</li>
                 </ol>
               </InfoIcon>
           }
@@ -1426,12 +1527,12 @@ export default function Options({
             {provider === "openai" && (
               <div style={{ marginBottom: 24 }}>
                 <p className="hint" style={{ marginTop: -8, marginBottom: 10 }}>
-                  Defaults are the recommended picks; change only if you know
-                  you need to.
+                  These are the recommended choices. Most agents never need to
+                  change them.
                 </p>
                 <div className="field-row">
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={sttId}>Ears (STT)</label>
+                    <label className="label" htmlFor={sttId}>Ears (speech to text)</label>
                     <select
                       id={sttId}
                       className="select"
@@ -1446,7 +1547,7 @@ export default function Options({
                     </select>
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={llmId}>Brain (LLM)</label>
+                    <label className="label" htmlFor={llmId}>Brain (language model)</label>
                     <select
                       id={llmId}
                       className="select"
@@ -1461,7 +1562,7 @@ export default function Options({
                     </select>
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={ttsId}>Voice model (TTS)</label>
+                    <label className="label" htmlFor={ttsId}>Voice (text to speech)</label>
                     <select
                       id={ttsId}
                       className="select"
@@ -1477,7 +1578,7 @@ export default function Options({
                   </div>
                 </div>
                 <div className="field" style={{ marginTop: 10, marginBottom: 0 }}>
-                  <label className="label" htmlFor={voiceId}>Voice</label>
+                  <label className="label" htmlFor={voiceId}>Speaking voice</label>
                   <div className="voice-row">
                   <select
                     id={voiceId}
@@ -1504,12 +1605,12 @@ export default function Options({
             {provider === "gemini" && (
               <div style={{ marginBottom: 24 }}>
                 <p className="hint" style={{ marginTop: -8, marginBottom: 10 }}>
-                  Defaults are the recommended picks; change only if you know
-                  you need to.
+                  These are the recommended choices. Most agents never need to
+                  change them.
                 </p>
                 <div className="field-row">
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={gSttId}>Ears (STT)</label>
+                    <label className="label" htmlFor={gSttId}>Ears (speech to text)</label>
                     {/* Fixed: Gemini has one streaming transcription model.
                         Rendered as a disabled select rather than omitted so
                         this row lines up with the OpenAI one. */}
@@ -1528,7 +1629,7 @@ export default function Options({
                     </select>
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={gLlmId}>Brain (LLM)</label>
+                    <label className="label" htmlFor={gLlmId}>Brain (language model)</label>
                     <select
                       id={gLlmId}
                       className="select"
@@ -1543,7 +1644,7 @@ export default function Options({
                     </select>
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={gTtsId}>Voice model (TTS)</label>
+                    <label className="label" htmlFor={gTtsId}>Voice (text to speech)</label>
                     <select
                       id={gTtsId}
                       className="select"
@@ -1559,7 +1660,7 @@ export default function Options({
                   </div>
                 </div>
                 <div className="field" style={{ marginTop: 10, marginBottom: 0 }}>
-                  <label className="label" htmlFor={gVoiceId}>Voice</label>
+                  <label className="label" htmlFor={gVoiceId}>Speaking voice</label>
                   <div className="voice-row">
                   <select
                     id={gVoiceId}
@@ -1616,7 +1717,7 @@ export default function Options({
 
                 <div className="field-row" style={{ marginTop: 14 }}>
                   <LocalStageBox
-                    label="Ears (STT)"
+                    label="Ears (speech to text)"
                     stage={backendEntry?.stt}
                     url={vllmSttUrl}
                     model={vllmSttModel}
@@ -1631,7 +1732,7 @@ export default function Options({
                     onCheck={() => checkLocal(`${localBackend}_stt`, vllmSttUrl)}
                   />
                   <LocalStageBox
-                    label="Brain (LLM)"
+                    label="Brain (language model)"
                     stage={backendEntry?.llm}
                     url={localBackend === "vllm" ? vllmLlmUrl : ollamaLlmUrl}
                     model={localBackend === "vllm" ? vllmLlmModel : ollamaLlmModel}
@@ -1646,7 +1747,7 @@ export default function Options({
                     }
                   />
                   <LocalStageBox
-                    label="Voice model (TTS)"
+                    label="Voice (text to speech)"
                     preview={<VoicePreview provider="local" model="kokoro" voice="af_heart" />}
                     stage={backendEntry?.tts}
                     url={vllmTtsUrl}
@@ -1662,7 +1763,75 @@ export default function Options({
           </>
         )}
 
-      <h3 className="section-h sm">Knowledge base (RAG){sectionTag("rag")}</h3>
+      <h3 className="section-h sm">Call settings{sectionTag("call")}</h3>
+      <div className="field-row two">
+        <div className="field">
+          <label className="label" htmlFor={languageId}>Caller's language</label>
+          <select
+            id={languageId}
+            className="select"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+          >
+            {/* A code set by hand in the agent's file stays selectable. */}
+            {(CALLER_LANGUAGES.some(([c]) => c === language)
+              ? CALLER_LANGUAGES
+              : [...CALLER_LANGUAGES, [language, language]]
+            ).map(([code, label]) => (
+              <option key={code} value={code}>{label}</option>
+            ))}
+          </select>
+          <div className="hint">
+            The language the agent listens for. To make it reply in another
+            language, say so in the instructions and the first message.
+          </div>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor={silenceId}>
+            End the call after silence (seconds)
+          </label>
+          <input
+            id={silenceId}
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={SILENCE_MIN_S}
+            max={SILENCE_MAX_S}
+            value={silence}
+            onChange={(e) => setSilence(e.target.value)}
+            aria-invalid={!silenceOk}
+            aria-describedby={silenceHintId}
+          />
+          <div className={silenceOk ? "hint" : "hint warn"} id={silenceHintId}>
+            {silenceOk
+              ? "The agent gives a warning 30 seconds before it ends the call."
+              : `Enter a whole number from ${SILENCE_MIN_S} to ${SILENCE_MAX_S}.`}
+          </div>
+        </div>
+      </div>
+      {/* OpenAI's live transcription ignores this list (see providers.py),
+          so the field is offered only where it has an effect. */}
+      {provider !== "openai" && (
+        <div className="field">
+          <label className="label" htmlFor={listenId}>
+            Names and words to listen for <span className="label-opt">Optional</span>
+          </label>
+          <input
+            id={listenId}
+            className="input"
+            value={listenFor}
+            onChange={(e) => setListenFor(e.target.value)}
+            placeholder="e.g. Invisalign, Dr. Okafor, whitening"
+            aria-describedby={listenHintId}
+          />
+          <div className="hint" id={listenHintId}>
+            Product names, people and terms the agent might mishear, separated
+            by commas.
+          </div>
+        </div>
+      )}
+
+      <h3 className="section-h sm">Knowledge base{sectionTag("rag")}</h3>
       {/* The website is knowledge too: its homepage text becomes the
           business-context block of the system prompt. Nothing changes until
           the button is pressed, and nothing is saved until Update. */}
@@ -1689,14 +1858,14 @@ export default function Options({
           >
             {siteBusy
               ? "Reading your website…"
-              : website.trim()
-                ? "Fetch and update prompt"
-                : "Remove from prompt"}
+              : website.trim() || !websiteContextText
+                ? "Read website"
+                : "Remove website text"}
           </button>
         </div>
         <div className="hint">
-          The homepage text becomes business context in the system prompt
-          below. Fetch again after the site changes.
+          The agent learns about your business from the text on your homepage.
+          Read it again after the website changes.
         </div>
         {siteNote && (
           <div className="hint" role="status">
@@ -1720,8 +1889,8 @@ export default function Options({
           title="Answer from my documents"
           info={
               <InfoIcon>
-                Upload PDFs, Word docs, or text; the agent answers from them
-                via grounding.
+                Upload PDFs, Word documents or text files, and the agent uses
+                them to answer questions.
                 <br /><br />
                 Supported formats:{" "}
                 {(cfg.rag?.allowed_formats || limits?.allowed_formats || [])
@@ -1732,14 +1901,13 @@ export default function Options({
                 <br />
                 Allowed documents: Up to {limits?.max_docs_per_agent ?? "…"} per agent
                 <br />
-                Note: Deleting a document also removes its chunks from the
-                knowledge base.
+                When you delete a document, the agent stops using it.
               </InfoIcon>
           }
         >
             {ragOn && (
               <div className="opt-extra">
-                <label className="label" htmlFor={embId}>Embeddings</label>
+                <label className="label" htmlFor={embId}>How documents are searched</label>
                 <select
                   id={embId}
                   className="select"
@@ -1750,7 +1918,9 @@ export default function Options({
                     ? embProfiles
                     : [{ id: embProfile, label: embProfile }]
                   ).map((p) => (
-                    <option key={p.id} value={p.id}>{p.label}</option>
+                    <option key={p.id} value={p.id}>
+                      {SEARCH_INDEX_LABEL[p.id] || p.label}
+                    </option>
                   ))}
                 </select>
                 {(() => {
@@ -1762,8 +1932,8 @@ export default function Options({
                       <ApiKeyField
                         label={
                           needsKey === "openai"
-                            ? "OpenAI API key (for embeddings)"
-                            : `${needsKey} API key (for embeddings)`
+                            ? "OpenAI API key (for searching documents)"
+                            : `${needsKey} API key (for searching documents)`
                         }
                         name={needsKey}
                         masked={masked[needsKey]}
@@ -1777,11 +1947,10 @@ export default function Options({
                             className="btn-link"
                             onClick={() => setEmbProfile(bundledEmbProfile)}
                           >
-                            No key? Switch to the bundled profile
+                            No key? Use the built-in search
                           </button>
                           <span>
-                            {" "}Documents are embedded locally instead; no key
-                            needed.
+                            {" "}It is free and runs on this server.
                           </span>
                         </div>
                       )}
@@ -1817,25 +1986,25 @@ export default function Options({
           title="Search the live web"
           info={
               <InfoIcon>
-                Current prices, news, opening hours, pick a provider (free
-                tiers available):
+                Lets the agent look up current prices, news and opening hours.
+                Pick a provider (free tiers available):
                 <ol>
                   <li>
-                    <b>SerpAPI:</b> login to{" "}
+                    <b>SerpAPI:</b> log in to{" "}
                     <a href="https://serpapi.com/" target="_blank" rel="noreferrer">
                       serpapi.com
                     </a>
                     , go to API key, generate one, paste it in the box.
                   </li>
                   <li>
-                    <b>Tavily:</b> search built for AI agents. Login to{" "}
+                    <b>Tavily:</b> log in to{" "}
                     <a href="https://app.tavily.com/" target="_blank" rel="noreferrer">
                       app.tavily.com
                     </a>
                     , copy your API key (or create one), paste it in the box.
                   </li>
                   <li>
-                    <b>Ares by Traversaal.ai:</b> login to{" "}
+                    <b>Ares by Traversaal.ai:</b> log in to{" "}
                     <a href="https://api.traversaal.ai/" target="_blank" rel="noreferrer">
                       api.traversaal.ai
                     </a>
@@ -1902,8 +2071,8 @@ export default function Options({
                             {isTemplate && (
                               <span>
                                 {" "}This template expects web search; without
-                                it the agent answers from its prompt and
-                                documents only.
+                                it the agent answers from its instructions
+                                and documents only.
                               </span>
                             )}
                           </div>
@@ -1956,19 +2125,20 @@ export default function Options({
           if (type.auth === "oauth") {
             // The OAuth app (client id + secret) lives in keys.json like a
             // provider key; the redirect URI is what goes into the
-            // provider's console. Collapsed once both keys are saved.
+            // provider's console. Closed until opened: most owners looking
+            // down this list do not need it.
             const k = type.oauth?.keys || {};
             const ready = hasKey(k.client_id) && hasKey(k.client_secret);
-            if (!ready) connectDisabled = "Add the OAuth client id and secret first.";
+            if (!ready) connectDisabled = "Open the sign-in setup above and add the client ID and secret first.";
             setup = (
               <Collapsible
                 key={type.id}
-                defaultOpen={!ready}
-                summary="OAuth app (from your Google Cloud project)"
+                defaultOpen={false}
+                summary={ready ? "Sign-in setup (saved)" : "Sign-in setup (one time)"}
               >
                 <div className="opt-extra">
                   <ApiKeyField
-                    label={`${type.label} client id`}
+                    label={`${type.label} client ID`}
                     name={k.client_id}
                     masked={masked[k.client_id]}
                     onSave={saveKey}
@@ -1987,7 +2157,7 @@ export default function Options({
                 {redirectUri && (
                   <div className="opt-extra">
                     <CopyField
-                      label="Redirect URI (add it to the OAuth client)"
+                      label="Redirect URI (copy it into your Google Cloud project)"
                       value={redirectUri}
                     />
                   </div>
@@ -2094,14 +2264,14 @@ export default function Options({
                 conversation, via Mem0 (free tier available).
                 <ol>
                   <li>
-                    Login to{" "}
+                    Log in to{" "}
                     <a href="https://app.mem0.ai/" target="_blank" rel="noreferrer">
                       app.mem0.ai
                     </a>
                   </li>
                   <li>Go to API keys</li>
-                  <li>Create a new api key, set it's name and save it</li>
-                  <li>Copy the API key and paste in the box</li>
+                  <li>Create a new API key, give it a name and save it</li>
+                  <li>Copy the API key and paste it in the box</li>
                 </ol>
               </InfoIcon>
           }
@@ -2125,7 +2295,7 @@ export default function Options({
                       No key? Turn memory off
                     </button>
                     <span>
-                      {" "}Callers will not be recognised on their next
+                      {" "}Callers will not be recognized on their next
                       conversation.
                     </span>
                   </div>
@@ -2164,24 +2334,19 @@ export default function Options({
               <InfoIcon>
                 Free measurements are always on: response speed, whether
                 answers used your documents, and how calls end. See them
-                under <b>Insights</b> in the ⋮ menu. No cost, no setup.
+                on the <b>Dashboard</b> in the ⋮ menu. No cost, no setup.
                 <br /><br />
                 This checkbox adds an <b>AI judge</b>: after each conversation, the
                 transcript is scored on the checks you pick below, with
                 written reasons. Scores show on each transcript and as a
-                quality trend on Insights. If documents (RAG) are on, the
-                per-answer call also sees the excerpts the agent was given
-                and judges faithfulness to them, whether they fit the
-                question, and whether the answer drew on them, at no extra
-                cost.
+                quality trend on the Dashboard. If the agent uses your
+                documents, the judge also checks that answers match them, at
+                no extra cost.
                 <br /><br />
-                Cost honesty: one small LLM call per check per conversation,
-                plus one per answer for accuracy and relevancy (they are
-                judged answer by answer so a single wrong fact cannot hide
-                in an average). Typically a cent or less per conversation. The judge
-                runs on OpenAI, Groq or Gemini, with a backup model that
-                retries any check the first one fails. Local models can't
-                run the judge reliably.
+                Cost: typically a cent or less per conversation, billed to
+                the provider you pick. The judge runs on OpenAI, Groq or
+                Gemini. Models that run on your own server can't do this
+                reliably.
               </InfoIcon>
           }
         >
@@ -2216,7 +2381,7 @@ export default function Options({
                         The AI judge can't run on local models. Pick OpenAI,
                         Groq or Gemini above (that key is used only for scoring,
                         your agent stays fully local), or turn this off.
-                        The free measurements on Insights work either way.
+                        The free measurements on the Dashboard work either way.
                       </div>
                     );
                   }
@@ -2280,25 +2445,24 @@ export default function Options({
         </OptCard>
       </div>
 
-      <h3 className="section-h sm">System prompt{sectionTag("prompt")}</h3>
+      <h3 className="section-h sm">Instructions{sectionTag("prompt")}</h3>
       <div className="field">
         <label className="label" htmlFor={promptId}>
-          Instructions
+          What the agent should know and do
         </label>
         <textarea
           id={promptId}
-          className="textarea mono"
+          className="textarea prompt"
           aria-describedby={promptHintId}
           value={instructions}
           onChange={(e) => setInstructions(e.target.value)}
           placeholder="Generating from your answers…"
         />
         <div className="hint" id={promptHintId}>
-          Generated from your answers, edit freely. This is the agent's
-          entire personality and rulebook.{" "}
-          <code>{"{agent_name}"}</code> and <code>{"{business_name}"}</code>{" "}
-          are filled from the identity fields on every conversation, so renaming
-          never needs a prompt edit. Plain text without them works too.
+          The agent follows these on every conversation, and you can change
+          any of it. Where you see <code>{"{agent_name}"}</code> or{" "}
+          <code>{"{business_name}"}</code>, the agent uses the names you
+          entered at the top.
         </div>
       </div>
       </details>
@@ -2311,7 +2475,8 @@ export default function Options({
           className="btn"
           onClick={next}
           disabled={
-            busy || !instructions.trim() || !name.trim() || !businessName.trim()
+            busy || !instructions.trim() || !name.trim() ||
+            !businessName.trim() || nameBlocked || !silenceOk
           }
         >
           {busy ? "Saving…" : mode === "edit" ? "Update" : "Continue"}

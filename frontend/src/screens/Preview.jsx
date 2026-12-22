@@ -57,6 +57,7 @@ const CONN_STATUS = {
 // (Agent → Brain → Abilities). All editing happens on Options.
 export default function Preview({
   cfg,
+  isNew = false, // reached through the wizard: show its last step
   onBack,
   onUpdate,
   onStart,
@@ -260,7 +261,7 @@ export default function Preview({
       <p className="sub">
         This is exactly what will run. Test it live, or go back to edit.
       </p>
-      {cfg.template_id === "custom" && <StepDots total={5} current={5} />}
+      {isNew && <StepDots total={5} current={5} />}
 
       {/* The site's stacked, tinted cards: each node steps right and
           overlaps the one above, so the three read as one assembled agent. */}
@@ -274,7 +275,7 @@ export default function Preview({
             {cfg.name || "My Voice Agent"}
           </div>
           <div className="map-sub">
-            {greeting ? `“${greeting}”` : "Improvises a greeting from its prompt"}
+            {greeting ? `“${greeting}”` : "Greets callers in its own words"}
           </div>
         </div>
 
@@ -294,9 +295,9 @@ export default function Preview({
         <div className="map-node sky">
           <div className="map-kicker">Abilities</div>
           <div className={cfg.rag?.enabled ? "map-row on" : "map-row"}>
-            <span className="map-ico"><FileText className="ic map" aria-hidden="true" /></span> Documents (RAG)
+            <span className="map-ico"><FileText className="ic map" aria-hidden="true" /></span> Documents
             <span className="map-val">
-              {cfg.rag?.enabled ? `on · ${cfg.rag.embedding_profile}` : "off"}
+              {cfg.rag?.enabled ? "on" : "off"}
             </span>
           </div>
           <div className={t.web_search ? "map-row on" : "map-row"}>
@@ -437,7 +438,8 @@ export default function Preview({
             ))}
           </ul>
           <div style={{ marginTop: 6 }}>
-            Use <b>Edit agent</b> below to fix these.
+            Use <b>Edit agent</b> below to fix these. Test agent and
+            Publish & deploy are available once the list is empty.
           </div>
         </div>
       )}
@@ -471,7 +473,14 @@ export default function Preview({
         >
           Publish & deploy
         </button>
-        <button className="btn" onClick={test} disabled={busy || saving}>
+        <button
+          className="btn"
+          onClick={test}
+          disabled={busy || saving || problems.length > 0}
+          title={
+            problems.length ? "Fix the problems above first" : undefined
+          }
+        >
           {busy ? "Starting…" : <><Play className="ic inline" aria-hidden="true" /> Test agent</>}
         </button>
         {/* Inline with the row but pushed to the far end — the gap plus the

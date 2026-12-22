@@ -208,7 +208,7 @@ Databases other than Postgres are not supported yet.
 ## Google Calendar
 
 Everything happens in two places: [Google Cloud
-Console](https://console.cloud.google.com/) once, and the Options screen per
+Console](https://console.cloud.google.com/) once, and the Edit agent screen per
 agent. About ten minutes.
 
 **In Google Cloud Console**
@@ -240,7 +240,7 @@ agent. About ten minutes.
    `create_event` will not work.
 6. **Clients** (Google Auth Platform, Clients, Create client): type Web
    application, name `Arya`. Under Authorized redirect URIs add exactly the
-   URI shown on the Google Calendar card in Options. Locally that is
+   URI shown on the Google Calendar card in Edit agent. Locally that is
    `http://localhost:8000/api/connections/oauth/callback`; a public
    deployment uses `https://<your-domain>/api/connections/oauth/callback`
    and needs `PUBLIC_BASE_URL` set (Google requires HTTPS there). Create,
@@ -253,7 +253,7 @@ agent. About ten minutes.
 8. Click **Connect Google Calendar** and choose the test-user account on
    Google's screen. On "Google hasn't verified this app" click Advanced,
    then "Go to Arya (unsafe)", then Allow; that is normal for a Testing-mode
-   app. You return to the same Options screen with the connection attached.
+   app. You return to the same Edit agent screen with the connection attached.
 9. Click **Test** once to load the tool list: list_calendars, list_events,
    get_event, suggest_time, create_event, update_event, delete_event,
    respond_to_event. Read tools are pre-ticked; tick `create_event` (marked

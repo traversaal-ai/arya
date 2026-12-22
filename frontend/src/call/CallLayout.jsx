@@ -47,6 +47,7 @@ export default function CallLayout({
   startErr,
   right,
   audioTrack = null, // agent's audio TrackReference: orb reacts to speech
+  banner = null, // app-wide messages (builder only), under the top bar
 }) {
   return (
     <>
@@ -54,6 +55,7 @@ export default function CallLayout({
         Skip to the conversation
       </a>
       <TopBar name={name} topRight={topRight} />
+      {banner && <div className="call-banner">{banner}</div>}
       <main className="call-cols" id="call-main" tabIndex={-1}>
         <div className="call-left">
           <div className="voicehero stack">

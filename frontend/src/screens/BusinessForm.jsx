@@ -90,7 +90,7 @@ export default function BusinessForm({ initial, onDone, onBack }) {
           <input
             id={industryId}
             className="input"
-            placeholder="Any other industry type or category that isn't available in the existing ones"
+            placeholder="e.g. Property management"
             value={customIndustry}
             onChange={(e) => setCustomIndustry(e.target.value)}
             onKeyDown={(e) => {
@@ -121,7 +121,7 @@ export default function BusinessForm({ initial, onDone, onBack }) {
         {/\bagents?$/i.test(name.trim()) && (
           <div className="hint">
             Just the business's own name is enough (used in the greeting:
-            "Thank you for calling {name.trim()}!") — we add "Agent" to the
+            "Thank you for calling {name.trim()}!"). "Agent" is added to the
             agent's name for you.
           </div>
         )}

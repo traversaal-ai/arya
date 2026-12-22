@@ -26,7 +26,7 @@ function displayProgress(doc, firstSeen) {
 }
 
 function statusLabel(doc, pct) {
-  if (doc.status === "ready") return `ready · ${doc.chunk_count} chunks`;
+  if (doc.status === "ready") return "ready";
   if (doc.status === "failed") return "failed";
   if (doc.status === "pending" || doc.status === "uploaded") return "queued";
   return `processing · ${pct}%`;

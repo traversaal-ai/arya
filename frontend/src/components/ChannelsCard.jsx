@@ -315,7 +315,7 @@ export default function ChannelsCard({ agentId, capConcurrent, engine = null, he
             </select>
             <div className="hint">
               {shown(c, "images") === "auto" && !c.agent_vision
-                ? "This agent's model cannot read images, so photos are declined politely. Switch it to an OpenAI model on Options to change that."
+                ? "This agent's model cannot read images, so photos are declined politely. Switch it to an OpenAI model in Edit agent to change that."
                 : "A photo reaches the agent with its caption. Anything it cannot make out, it says so."}
             </div>
           </div>
@@ -543,7 +543,7 @@ export default function ChannelsCard({ agentId, capConcurrent, engine = null, he
         title="Disconnect this number?"
         body={
           removing
-            ? `${removing.display_number || removing.phone_number_id} stops answering immediately. Past conversations stay in History, and you can connect it again later.`
+            ? `${removing.display_number || removing.phone_number_id} stops answering immediately. Past conversations stay in Conversations, and you can connect it again later.`
             : ""
         }
         confirmLabel="Disconnect"
