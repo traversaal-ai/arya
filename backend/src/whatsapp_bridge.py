@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
 import os
@@ -47,6 +48,7 @@ import db
 import media
 import meta_wa
 import providers
+import secretbox
 import visitors
 
 logger = logging.getLogger("arya.whatsapp")
@@ -939,7 +941,7 @@ class Bridge:
             "type": row["type"],
             "status": row["status"],
             "config": json.loads(row["config"] or "{}"),
-            "secret": json.loads(row["secret"] or "{}"),
+            "secret": secretbox.from_column(row["secret"]) or {},
             "deployment_id": str(row["deployment_id"]),
             "public_key": row["public_key"],
             "deployment_status": row["deployment_status"],
@@ -1206,10 +1208,11 @@ async def verify(request: Request):
     if params.get("hub.mode") != "subscribe" or not token:
         return Response("bad request", status_code=400)
     pool = await bridge.pool()
-    ok = await pool.fetchval(
-        "SELECT 1 FROM channels WHERE secret->>'verify_token' = $1", token
-    )
-    if not ok:
+    # Compared here, not in SQL: the stored secrets are encrypted.
+    rows = await pool.fetch("SELECT secret FROM channels")
+    known = [(secretbox.from_column(r["secret"]) or {}).get("verify_token") or ""
+             for r in rows]
+    if not any(k and hmac.compare_digest(k.encode(), token.encode()) for k in known):
         logger.warning("webhook verification refused: unknown verify token")
         return Response("forbidden", status_code=403)
     return Response(challenge, media_type="text/plain")

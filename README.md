@@ -304,7 +304,9 @@ number with [docs/CHANNELS.md](docs/CHANNELS.md), or host it publicly with
 ### Where do my keys go?
 
 Keys you paste in the UI are saved to **`backend/data/keys.json`** on your
-machine (this folder is gitignored; it can never end up in a repo). The
+machine, encrypted with the `ARYA_SECRET_KEY` in your `.env` (both are
+gitignored; neither can end up in a repo). Keep a copy of `.env`: without
+that key the saved ones cannot be read back and you enter them again. The
 agent reads that file at the start of every call, which is why a key you
 add in the UI works immediately: no restart, no `.env` editing, no
 environment variables to set.
@@ -482,8 +484,9 @@ the repo map, config schema, and how to add tools, templates, or providers.
 
 ## Security
 
-This is a **local, single-user developer tool**: no login, and provider keys
-are stored in plaintext in `backend/data/keys.json` (gitignored). Don't
+This is a **local, single-user developer tool**: one shared admin token, no
+user accounts or roles. Stored keys are encrypted with a key that sits in
+`.env` on the same machine, so guard that file. Don't
 expose port 8000 to the internet as-is; [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 covers what to change before you do.
 

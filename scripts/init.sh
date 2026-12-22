@@ -42,6 +42,10 @@ ARYA_BRIDGE_TOKEN="${ARYA_BRIDGE_TOKEN:-$(rand 24)}"
 # The admin login: the builder asks for it once per browser, scripts and
 # engines send it as X-Arya-Admin-Token. The api refuses to start without it.
 ARYA_ADMIN_TOKEN="${ARYA_ADMIN_TOKEN:-$(rand 24)}"
+# Encrypts the provider keys and connector tokens Arya stores
+# (backend/src/secretbox.py). Lose it and they must be entered again, so
+# back .env up with the rest.
+ARYA_SECRET_KEY="${ARYA_SECRET_KEY:-$(rand 32)}"
 
 # Appends one KEY=value line to a file when the key is absent or empty. How
 # secrets added after a machine's first init reach an existing .env without
@@ -69,6 +73,7 @@ S3_SECRET_KEY=$S3_SECRET_KEY
 ARYA_VISITOR_SECRET=$ARYA_VISITOR_SECRET
 ARYA_BRIDGE_TOKEN=$ARYA_BRIDGE_TOKEN
 ARYA_ADMIN_TOKEN=$ARYA_ADMIN_TOKEN
+ARYA_SECRET_KEY=$ARYA_SECRET_KEY
 EOF
   chmod 600 .env
   echo "wrote .env"
@@ -77,6 +82,7 @@ else
   ensure_line .env ARYA_VISITOR_SECRET "$ARYA_VISITOR_SECRET"
   ensure_line .env ARYA_BRIDGE_TOKEN "$ARYA_BRIDGE_TOKEN"
   ensure_line .env ARYA_ADMIN_TOKEN "$ARYA_ADMIN_TOKEN"
+  ensure_line .env ARYA_SECRET_KEY "$ARYA_SECRET_KEY"
 fi
 
 if [ ! -f livekit.yaml ]; then
@@ -136,6 +142,7 @@ S3_SECRET_KEY=$S3_SECRET_KEY
 ARYA_VISITOR_SECRET=$ARYA_VISITOR_SECRET
 ARYA_BRIDGE_TOKEN=$ARYA_BRIDGE_TOKEN
 ARYA_ADMIN_TOKEN=$ARYA_ADMIN_TOKEN
+ARYA_SECRET_KEY=$ARYA_SECRET_KEY
 EOF
   chmod 600 backend/.env.local
   echo "wrote backend/.env.local"
@@ -144,6 +151,7 @@ else
   ensure_line backend/.env.local ARYA_VISITOR_SECRET "$ARYA_VISITOR_SECRET"
   ensure_line backend/.env.local ARYA_BRIDGE_TOKEN "$ARYA_BRIDGE_TOKEN"
   ensure_line backend/.env.local ARYA_ADMIN_TOKEN "$ARYA_ADMIN_TOKEN"
+  ensure_line backend/.env.local ARYA_SECRET_KEY "$ARYA_SECRET_KEY"
 fi
 
 echo ""

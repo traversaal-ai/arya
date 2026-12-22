@@ -41,6 +41,7 @@ import httpx
 
 import config
 import itinerary_sync
+import secretbox
 
 logger = logging.getLogger("connectors")
 
@@ -214,7 +215,13 @@ def row_to_dict(row) -> dict:
     """asyncpg Record -> plain dict with the JSONB columns decoded (the pool
     has no JSON codec registered, same as every other table here)."""
     d = dict(row)
-    for k in ("config", "secret", "tools"):
+    try:
+        d["secret"] = secretbox.from_column(d.get("secret"))
+    except (secretbox.SecretKeyError, json.JSONDecodeError) as e:
+        # The connection reads as signed out; the row itself is untouched.
+        logger.error(f"connector '{d.get('name')}': {e}")
+        d["secret"] = None
+    for k in ("config", "tools"):
         v = d.get(k)
         if isinstance(v, str):
             try:
@@ -496,7 +503,7 @@ async def ensure_fresh_token(pool, row: dict, keys: dict, entry: dict) -> dict |
     await pool.execute(
         "UPDATE connections SET secret=$2::jsonb, updated_at=now()"
         " WHERE id=$1",
-        row["id"], json.dumps(fresh),
+        row["id"], secretbox.to_column(fresh),
     )
     logger.info(f"connector '{row['name']}': token refreshed")
     return {**row, "secret": fresh}

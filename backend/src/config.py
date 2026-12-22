@@ -20,6 +20,7 @@ import pathlib
 import re
 
 import catalog
+import secretbox
 
 BACKEND_DIR = pathlib.Path(__file__).parent.parent
 DATA_DIR = BACKEND_DIR / "data"
@@ -162,10 +163,7 @@ def s3_config() -> dict:
 # ─── keys ────────────────────────────────────────────────────────────────────
 
 def load_keys() -> dict:
-    try:
-        keys = json.loads(KEYS_PATH.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        keys = {}
+    keys = secretbox.read_file(KEYS_PATH, {})
     for name, env_var in KEY_ENV_VARS.items():
         if not keys.get(name) and os.environ.get(env_var):
             keys[name] = os.environ[env_var]
@@ -173,9 +171,9 @@ def load_keys() -> dict:
 
 
 def save_keys(patch: dict) -> dict:
-    """Merge non-empty values into keys.json; empty string deletes a key."""
-    DATA_DIR.mkdir(exist_ok=True)
-    keys = load_keys()
+    """Merge non-empty values into keys.json; empty string deletes a key.
+    Only what was saved here is written back, never an env fallback."""
+    keys = secretbox.read_file(KEYS_PATH, {})
     for name, value in patch.items():
         if name not in KEY_NAMES:
             continue
@@ -183,15 +181,8 @@ def save_keys(patch: dict) -> dict:
             keys[name] = value.strip()
         elif name in keys and value == "":
             del keys[name]
-    # Atomic write: a crash mid-write must never truncate keys.json (a
-    # corrupt file silently reads back as "no keys saved").
-    tmp = KEYS_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(keys, indent=2) + "\n")
-    # Owner-only: this file holds live provider keys in plaintext (the
-    # documented single-user tradeoff) — it should never be world-readable.
-    tmp.chmod(0o600)
-    tmp.replace(KEYS_PATH)
-    return keys
+    secretbox.write_file(KEYS_PATH, keys)
+    return load_keys()
 
 
 def key_status() -> dict:
@@ -201,8 +192,7 @@ def key_status() -> dict:
 
 
 def mask_secret(value: str) -> str:
-    """Redacted display form (first5…last5); short values degrade to a
-    two-character stub so nothing useful leaks.
+    """Redacted display form (…last4); a short value shows nothing at all.
 
     PRESENTATION ONLY — never a security boundary. Provider keys are
     genuinely secret (and this is all the UI ever sees of them), but a
@@ -213,7 +203,7 @@ def mask_secret(value: str) -> str:
     value = value or ""
     if not value:
         return ""
-    return f"{value[:5]}…{value[-5:]}" if len(value) > 12 else f"{value[:2]}…"
+    return f"…{value[-4:]}" if len(value) > 12 else "…"
 
 
 def masked_keys() -> dict:

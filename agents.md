@@ -421,16 +421,18 @@ read by the worker at the start of every job. Shape (see any template):
 Provider keys are **never** in this file - they live in `backend/data/keys.json`
 (`{"openai": "sk-…", "groq": "gsk_…", "gemini": "…", "serpapi": "…",
 "ares": "…", "tavily": "…", "mem0": "…"}`), written by `POST /api/setup/keys`
-(the UI shows them server-masked, `first5…last5`), with env-var fallbacks
+(the UI shows them server-masked, last 4 characters only), with env-var fallbacks
 (`OPENAI_API_KEY`, `GROQ_API_KEY`, `GOOGLE_API_KEY`, `SERPAPI_API_KEY`,
 `MEM0_API_KEY`). The `gemini` slot is the Gemini provider's single key,
 covering its STT, LLM and TTS.
 The same file holds `google_oauth_client_id` / `google_oauth_client_secret`
 (the OAuth app the Google Calendar connector signs in with; env fallbacks
 `GOOGLE_OAUTH_CLIENT_ID/SECRET`). Connector credentials themselves (tokens,
-sign-in grants) live in the Postgres `connections` table, plaintext JSONB
-for now (same posture as keys.json; an encrypted column is the planned
-follow-up), and `GET /api/agents/{id}/export` strips `connectors` from the
+sign-in grants) live in the Postgres `connections` table. All of it
+(keys.json, engines.json, `connections.secret`, `channels.secret`) is
+encrypted with `ARYA_SECRET_KEY` by `secretbox.py`: read and write those only
+through that module, and never filter on `secret` in SQL. Older plaintext
+values still open and are sealed at api startup. `GET /api/agents/{id}/export` strips `connectors` from the
 zip. Keep it that way: configs are shareable, keys are not.
 
 ## How to extend
@@ -547,8 +549,8 @@ to model one as the other. Three pieces. (1) A `channels` row hanging off
 a `deployments` row: the deployment owns the pk_ key, the caps and the
 public/visitor gating, so a channel session inherits all of it for free
 and `is_public_session` stays true by construction. Per-channel behaviour
-goes in `config` JSONB, credentials in `secret` JSONB (plaintext, same
-posture as connections). (2) A bridge process that owns the provider's
+goes in `config` JSONB, credentials in `secret` JSONB (encrypted by
+`secretbox.py`, like connections). (2) A bridge process that owns the provider's
 webhook and joins rooms as a data-only participant; it must run with
 network_mode: host (gotcha 1) and it starts sessions through
 `POST /api/public/v1/sessions` with `channel` set, never through a private
@@ -599,7 +601,7 @@ GOOGLE_API_KEY as the LLM and TTS (and streams, with interim results). The
 you ever touch that branch, do not "simplify" it to `google.STT`: the call
 would then demand service-account credentials Arya never collects, and
 keys.json has nowhere to put them (it stores one-line secrets, and
-mask_secret renders `first5…last5`).
+mask_secret renders `…last4`).
 
 **Swap the local models** - the config's `local` group, split by
 `local.backend`:

@@ -57,6 +57,7 @@ import insights_series
 import memory
 import meta_wa
 import rag
+import secretbox
 import visitors
 import website
 
@@ -138,6 +139,23 @@ async def session_reaper(pool):
             logger.warning(f"session reaper skipped a cycle: {e}")
 
 
+async def _seal_stored_secrets(pool) -> None:
+    """Encrypt credentials stored before ARYA_SECRET_KEY existed. A file
+    sealed with another key stops the start here, with the way out in the
+    message, instead of looking like "no keys saved"."""
+    if not secretbox.enabled():
+        logger.warning(
+            "ARYA_SECRET_KEY is not set: stored keys and tokens are kept in"
+            " plain text. Run ./scripts/init.sh once to add it."
+        )
+    for path in (config.KEYS_PATH, ENGINES_PATH):
+        if secretbox.seal_file(path):
+            logger.info(f"encrypted {path.name}")
+    for table in ("connections", "channels"):
+        if n := await secretbox.seal_table(pool, table):
+            logger.info(f"encrypted {n} stored credential(s) in {table}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if not admin_auth.admin_token():
@@ -148,6 +166,7 @@ async def lifespan(app: FastAPI):
     # Catalogs (model lists, search registry, embedding profiles) are
     # DB-backed and editable at runtime; first boot writes the seeds.
     await catalog.ensure_seeded(pool)
+    await _seal_stored_secrets(pool)
     if not minio.bucket_exists(S3["bucket"]):
         minio.make_bucket(S3["bucket"])
         logger.info(f"created bucket {S3['bucket']}")
@@ -286,7 +305,7 @@ class KeysReq(BaseModel):
 
 @api.post("/setup/keys")
 async def set_keys(req: KeysReq):
-    """Store provider keys (local plaintext file, single-user dev tool).
+    """Store provider keys (a local file, encrypted by secretbox.py).
     Empty string removes a key; null leaves it untouched."""
     config.save_keys({k: v for k, v in req.model_dump().items() if v is not None})
     return {"saved": True, "keys": config.key_status(), "masked": config.masked_keys()}
@@ -1138,7 +1157,7 @@ async def deployment_usage(agent_id: str):
 # The webhook itself does NOT terminate here. It terminates in the
 # arya-whatsapp bridge, which needs host networking to join LiveKit rooms
 # (see docker-compose.yml). This module only manages the rows; the bridge
-# reads them. `secret` is plaintext JSONB, the same posture as connections.
+# reads them. `secret` is encrypted by secretbox.py, like connections.
 
 CHANNEL_TYPES = ("whatsapp",)
 
@@ -1219,9 +1238,7 @@ def _channel_out(row, request: Request) -> dict:
     cfg = row["config"] if isinstance(row["config"], dict) else json.loads(
         row["config"] or "{}"
     )
-    secret = row["secret"] if isinstance(row["secret"], dict) else json.loads(
-        row["secret"] or "{}"
-    )
+    secret = secretbox.from_column(row["secret"]) or {}
     merged = {**CHANNEL_DEFAULTS, **cfg}
     return {
         "id": row["id"],
@@ -1294,9 +1311,7 @@ def _channel_client(row) -> meta_wa.MetaClient:
     cfg = row["config"] if isinstance(row["config"], dict) else json.loads(
         row["config"] or "{}"
     )
-    secret = row["secret"] if isinstance(row["secret"], dict) else json.loads(
-        row["secret"] or "{}"
-    )
+    secret = secretbox.from_column(row["secret"]) or {}
     return meta_wa.MetaClient(
         cfg.get("phone_number_id", ""),
         secret.get("access_token", ""),
@@ -1427,7 +1442,7 @@ async def add_channel(agent_id: str, req: ChannelReq, request: Request):
     await pool.execute(
         "INSERT INTO channels (id, deployment_id, type, status, config, secret)"
         " VALUES ($1, $2, $3, 'active', $4::jsonb, $5::jsonb)",
-        channel_id, dep["id"], req.type, json.dumps(cfg), json.dumps(secret),
+        channel_id, dep["id"], req.type, json.dumps(cfg), secretbox.to_column(secret),
     )
     return _channel_out(await _channel_or_404(pool, channel_id), request)
 
@@ -1439,7 +1454,7 @@ async def patch_channel(channel_id: str, req: ChannelPatch, request: Request):
     pool = await db.get_pool(_dsn())
     row = await _channel_or_404(pool, channel_id)
     cfg = json.loads(row["config"] or "{}")
-    secret = json.loads(row["secret"] or "{}")
+    secret = secretbox.from_column(row["secret"]) or {}
     for key in ("api_version", "idle_minutes", "images", "voice_reply",
                 "history_turns"):
         value = getattr(req, key)
@@ -1467,7 +1482,7 @@ async def patch_channel(channel_id: str, req: ChannelPatch, request: Request):
     await pool.execute(
         "UPDATE channels SET status=$2, config=$3::jsonb, secret=$4::jsonb,"
         " updated_at=now() WHERE id=$1",
-        channel_id, status, json.dumps(cfg), json.dumps(secret),
+        channel_id, status, json.dumps(cfg), secretbox.to_column(secret),
     )
     return _channel_out(await _channel_or_404(pool, channel_id), request)
 
@@ -2259,9 +2274,11 @@ async def add_connection(req: ConnectionReq):
         "SELECT 1 FROM connections WHERE type = $1 AND url = $2", entry["id"], url
     ):
         raise HTTPException(409, "a connection to this server is already saved")
-    if entry["auth"] == "dsn" and await pool.fetchval(
-        "SELECT 1 FROM connections WHERE type = $1 AND secret->>'dsn' = $2",
-        entry["id"], credential,
+    if entry["auth"] == "dsn" and any(
+        (connectors.row_to_dict(r)["secret"] or {}).get("dsn") == credential
+        for r in await pool.fetch(
+            "SELECT name, secret FROM connections WHERE type = $1", entry["id"]
+        )
     ):
         raise HTTPException(409, "a connection to this database is already saved")
     # Sidecar types are validated against the real system before anything is
@@ -2288,7 +2305,7 @@ async def add_connection(req: ConnectionReq):
         " config, secret, tools, last_checked_at) VALUES ($1, $2, $3, $4, $5,"
         " 'connected', $6::jsonb, $7::jsonb, $8::jsonb, now())",
         row["id"], row["type"], name, url, row["transport"], json.dumps(cfg),
-        json.dumps(row["secret"]) if row["secret"] else None, json.dumps(tools),
+        secretbox.to_column(row["secret"]), json.dumps(tools),
     )
     return _connection_out(await _connection_or_404(pool, row["id"]))
 
@@ -2307,7 +2324,14 @@ async def patch_connection(conn_id: str, req: ConnectionPatch):
             url = req.url.strip().rstrip("/")
             if not url.startswith(("http://", "https://")):
                 raise HTTPException(400, "server URL must start with http:// or https://")
-            reprobe = reprobe or url != row.get("url")
+            if url != row.get("url"):
+                # The saved token was given for the old address. Sending it
+                # to a new one would hand it to whoever runs that server.
+                if row.get("secret") and not (req.credential or "").strip():
+                    raise HTTPException(
+                        400, "enter the token again to change the server address"
+                    )
+                reprobe = True
         if req.credential is not None:
             secret = connectors.secret_for(entry, req.credential)
             reprobe = True
@@ -2333,12 +2357,14 @@ async def patch_connection(conn_id: str, req: ConnectionPatch):
         except connectors.ProbeError as e:
             raise HTTPException(_probe_http_status(e), f"could not connect: {e}") from None
     await pool.execute(
-        "UPDATE connections SET name=$2, url=$3, secret=$4::jsonb, tools=$5::jsonb,"
+        "UPDATE connections SET name=$2, url=$3,"
+        " secret = CASE WHEN $10 THEN $4::jsonb ELSE secret END, tools=$5::jsonb,"
         " status=$6, error=$7, config=$9::jsonb, updated_at=now(),"
         " last_checked_at = CASE WHEN $8 THEN now() ELSE last_checked_at END"
         " WHERE id=$1",
-        conn_id, name, url, json.dumps(secret) if secret else None,
+        conn_id, name, url, secretbox.to_column(secret),
         json.dumps(tools), status, err, reprobe, json.dumps(cfg),
+        req.credential is not None,
     )
     return _connection_out(await _connection_or_404(pool, conn_id))
 
@@ -2506,7 +2532,7 @@ async def connection_oauth_callback(
         "UPDATE connections SET oauth_state=NULL, oauth_state_expires_at=NULL,"
         " status='connected', error=NULL, secret=$2::jsonb, config=$3::jsonb,"
         " updated_at=now() WHERE id=$1",
-        target_id, json.dumps(secret), json.dumps(cfg),
+        target_id, secretbox.to_column(secret), json.dumps(cfg),
     )
     fresh = await _connection_or_404(pool, target_id)
     # List the tools now so the Options card can show the checklist on
@@ -2519,7 +2545,7 @@ async def connection_oauth_callback(
 # ─── engines (saved connections to deployed engines) ─────────────────────────
 # The builder remembers engines it administers (name + URL + admin token) so
 # Deployments/Insights can show and manage the VM's real data. Same storage
-# posture as provider keys: a gitignored JSON file on the user's machine,
+# posture as provider keys: a gitignored, encrypted JSON file (secretbox.py),
 # owner-only permissions, token never sent to the browser (responses carry
 # it masked). The browser talks to the LOCAL backend only; the local backend
 # relays to the engine with the stored token (so no CORS, no token exposure).
@@ -2528,18 +2554,11 @@ ENGINES_PATH = config.DATA_DIR / "engines.json"
 
 
 def _load_engines() -> list[dict]:
-    try:
-        return json.loads(ENGINES_PATH.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
+    return secretbox.read_file(ENGINES_PATH, [])
 
 
 def _save_engines(engines: list[dict]) -> None:
-    config.DATA_DIR.mkdir(exist_ok=True)
-    tmp = ENGINES_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(engines, indent=2) + "\n")
-    os.chmod(tmp, 0o600)  # holds live admin tokens in plaintext
-    tmp.replace(ENGINES_PATH)
+    secretbox.write_file(ENGINES_PATH, engines)
 
 
 def _engine_or_404(engine_id: str) -> dict:
