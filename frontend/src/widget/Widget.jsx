@@ -303,12 +303,41 @@ export default function Widget() {
       reason,
     });
   }
-  const onDisconnected = (why) =>
+  // A room that never opened is a failed start, not a conversation that
+  // ended: show the connection error and its Try again button. The host still
+  // hears one ending, because conversationStarted has already gone out.
+  const connectedRef = useRef(null);
+  const onConnected = () => {
+    connectedRef.current = conv.conversation_id;
+  };
+  function connectFailed() {
+    if (!conv || finishedRef.current === conv.conversation_id) return;
+    finish("connection_lost");
+    endSession(conv.conversation_id).catch(() => {});
+    if (mini) notifyHost("widget:restore"); // the pill has no room for it
+    setEnded(false); // an ended pill closes the panel, and this message with it
+    setConv(null);
+    fail({ code: "network" });
+  }
+  const onError = (e) => {
+    // A blocked microphone lands here too, and that call carries on.
+    // "Cancelled" is our own disconnect, not a failure.
+    if (e?.name === "ConnectionError" && e.reasonName !== "Cancelled") connectFailed();
+  };
+  const onDisconnected = (why) => {
+    if (
+      connectedRef.current !== conv?.conversation_id &&
+      why !== DisconnectReason.CLIENT_INITIATED
+    ) {
+      connectFailed();
+      return;
+    }
     finish(
       why === DisconnectReason.ROOM_DELETED ? "agent_ended"
       : why === DisconnectReason.CLIENT_INITIATED ? "user_ended"
       : "connection_lost"
     );
+  };
 
   const endRef = useRef(null);
   async function end() {
@@ -424,7 +453,9 @@ export default function Widget() {
           audio
           video={false}
           className="callroom"
+          onConnected={onConnected}
           onDisconnected={onDisconnected}
+          onError={onError}
         >
           <RoomAudioRenderer />
           <AgentWatch onGone={() => finish("connection_lost")} />
@@ -523,7 +554,9 @@ export default function Widget() {
               audio
               video={false}
               className="callroom"
+              onConnected={onConnected}
               onDisconnected={onDisconnected}
+              onError={onError}
             >
               <RoomAudioRenderer />
               <AgentWatch onGone={() => finish("connection_lost")} />
