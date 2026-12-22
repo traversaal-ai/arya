@@ -28,8 +28,8 @@ Five kinds ship today:
 
 ## Connections are shared, attachment is per agent
 
-You connect a system once (Options, Connectors section). That connection
-is then available to every agent. Each agent decides on its own Options
+You connect a system once (Edit agent, Advanced settings, Connectors). That
+connection is then available to every agent. Each agent decides on its own Edit agent
 screen whether to attach it and which of its tools it may call. Removing a
 connection that agents still use asks you to confirm and then detaches it
 from those agents.
@@ -71,7 +71,7 @@ apps through one connection, and does the vendor sign-in itself.
    `?user_id=...`.
 5. Copy your API key from **Settings, API keys**. That is a different page
    from the server.
-6. In Arya: Options, Advanced settings, Connectors, **Add Composio server**.
+6. In Arya: Edit agent, Advanced settings, Connectors, **Add Composio server**.
    Paste both, press **Test**, then tick the tools you want.
 
 Where a dedicated connector exists for the same job, such as Cal.com for
@@ -93,7 +93,7 @@ confirmation itself, so the agent only has to ask, offer and book.
    availability on it.
 3. In Cal.com go to **Settings, Developer, API keys** and create a key. It
    starts with `cal_`.
-4. In Arya: Options, Advanced settings, Connectors, **Connect Cal.com**.
+4. In Arya: Edit agent, Advanced settings, Connectors, **Connect Cal.com**.
    Name it and paste the key. Arya checks the key, names the account it
    reached, and warns if the account has no event types yet.
 5. Tick **Attach to this agent**. The read tools are pre-selected; also
@@ -123,7 +123,7 @@ up someone else's appointment by guessing an email address.
 
 ## Custom MCP server
 
-1. Options, Connectors, **Add server**.
+1. Edit agent, Advanced settings, Connectors, **Add server**.
 2. Name it, paste the server URL (most servers end in `/mcp`), and a
    bearer token if the server wants one.
 3. Save. Arya connects and lists the server's tools before storing
@@ -153,7 +153,7 @@ live rows instead of an uploaded document. Postgres only, for now.
      GRANT SELECT ON TABLES TO arya_readonly;
    ```
 
-2. Options, Connectors, **Add database**. Name it and paste the connection
+2. Edit agent, Advanced settings, Connectors, **Add database**. Name it and paste the connection
    string:
 
    ```
@@ -236,7 +236,7 @@ agent. About ten minutes.
    and needs `PUBLIC_BASE_URL` set (Google requires HTTPS there). Create,
    then copy the Client ID and the Client secret (shown once).
 
-**In Arya (Options, Advanced settings, Connectors, Google Calendar card)**
+**In Arya (Edit agent, Advanced settings, Connectors, Google Calendar card)**
 
 7. Expand **OAuth app**. Paste the client id, Save; paste the client secret,
    Save. These are stored once and shared by every agent.

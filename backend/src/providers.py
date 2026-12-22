@@ -245,7 +245,7 @@ def build_judge_llm(cfg: dict, keys: dict, *, fallback: bool = False):
     usable judge provider is configured.
 
     Deliberately NOT the session's LLM object: that one carries the voice
-    output cap (~150 tokens), which would truncate a judge's verdict
+    output cap (max_response_tokens), which could truncate a judge's verdict
     tool-call mid-JSON.
 
     cfg.evals.judge_provider: "agent" (default) follows the agent's own

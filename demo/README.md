@@ -49,7 +49,8 @@ See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) for deploying an engine.
   does not. Always go through a server.
 - **Engine down**: the page says "Arya is not answering" when the script
   cannot be loaded. Check that `ENGINE` is right and the stack is running.
-- **The panel opens with a message**: it names the reason, for example an
-  assistant that was removed or a website that is not allowed.
+- **"This assistant is unavailable"**: the key is wrong or was rotated.
+- **The panel shows a browser error**: this page's address is missing from
+  Allowed websites.
 - Use `http://localhost:5500`, not `http://0.0.0.0:5500` (0.0.0.0 is a
   listen address, not a browsable one).

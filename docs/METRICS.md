@@ -1,6 +1,6 @@
 # Metrics and evals reference
 
-Every call Arya runs is measured automatically. Nothing needs to be switched on for the timing and behavior numbers; only the AI-judged quality checks are opt-in (Options, "Evaluate my agent's answers"). This page lists every number the product records, what it means, how it is measured, and where to read it.
+Every call Arya runs is measured automatically. Nothing needs to be switched on for the timing and behavior numbers; only the AI-judged quality checks are opt-in (Edit agent, Advanced settings, "Evaluate my agent's answers"). This page lists every number the product records, what it means, how it is measured, and where to read it.
 
 Two ideas to keep in mind while reading:
 
@@ -11,7 +11,7 @@ Two ideas to keep in mind while reading:
 
 | Place | What it holds |
 |---|---|
-| Insights screen | Aggregates per agent and date range: p50 and p95 per stage, behavior cards, quality scores, the per-call table |
+| Dashboard screen (called Insights in the rest of this page and in the code) | Aggregates per agent and date range: p50 and p95 per stage, behavior cards, quality scores, the per-call table |
 | Transcript view | Per answer: the latency badge with its stage breakdown, tools that ran, judge marks, cut-off and spoken-format flags |
 | `messages.metrics` (Postgres) | The per-turn report the SDK attaches to each message; drives the transcript and most dashboard cards |
 | `turn_metrics` (Postgres) | One row per pipeline stage per turn plus one per tool call; survives rebuilds, grouped per stage and per model for benchmarks |
@@ -99,10 +99,10 @@ Judged after the call ends, in the background, by a cloud model (OpenAI, Groq or
 
 ## 8. Benchmarking a configuration
 
-Nothing to run. Make the calls, then read Insights.
+Nothing to run. Make the calls, then open the Dashboard.
 
 1. **One agent per configuration.** Duplicate the agent (same prompt, same documents) and change only the models. The Agent filter on Insights then isolates each configuration.
-2. **Keep the judge constant.** Set "Judge runs on" to the same cloud provider for every configuration, so quality scores compare pipelines, not judges.
+2. **Keep the judge constant.** Set Provider under Evaluation to the same cloud provider for every configuration, so quality scores compare pipelines, not judges.
 3. **Same spoken script, several times.** Eight to ten questions that hit the documents (fees, hours, an account number, a dress code) plus one off-topic question, spoken in the same order, five calls per configuration, back to back in the same hour. Include the first call after a restart so the cold-start number is real. Spoken, not typed.
 4. **Keep context comparable.** Same documents, same prompt, similar call length. Small local models slow down with context size; a longer call is a different benchmark.
 5. **If a stage runs remotely** (vLLM on a GPU box through a tunnel), remember the tunnel's round trip is inside that stage's number, and note the GPU type per run.
@@ -126,7 +126,7 @@ Column meanings: `EOUMetrics` is Waiting, `STTMetrics` is STT duration, `LLMMetr
 
 Everything above is also drawn over time and per call. Nothing here is a new measurement except the three marked **new collection**; the rest reads the same stored data.
 
-### 9.1 The dashboard tabs (Insights screen)
+### 9.1 The dashboard tabs
 
 The dashboard is split into tabs, each a few cards and charts. Overview is what opens first: four numbers and three charts. The tab rides in the URL (`#/insights?tab=kb`), so a link opens on the right one. Quality, Knowledge base and Tools appear only when the window has data for them. Every chart follows the date range and the Granularity control (hourly up to two days, daily beyond, or set it by hand to hourly, daily or weekly, Monday to Sunday). Lines carry no standing dots; hovering (or the arrow keys) shows the bucket's values in a tooltip with a dot per series, highest value first. A bucket with no calls is drawn at the baseline so the line stays continuous, and on hover its dot is hollow and the tooltip says "no data" (or one line, "No data for this day", when no series has a reading), so a real 0% and a day nothing was measured never look the same. Every chart has a chart-type switch: line, bars (stacked when the series are parts of a whole such as endings or errors, side by side when they are independent measures such as a pass rate per check, where a missing bucket is simply no bar), totals (one ranked bar per series over the range, counts only) and table. Counts and durations also take a Linear | Log axis switch in the line and side-by-side views: the log axis keeps a quiet week readable next to one spike, with decade ticks, zero and "no data" on the baseline. Percentages and stacks stay linear (a stack stops adding up on a log axis). Count charts carry a headline total for the range. The call list is its own tab, Conversations, last in the strip, with one line above it saying how many calls it holds. Click a bucket with data on any chart to open that tab narrowed to the calls in the bucket (and to one kind of call where the chart is about one, such as cut-off replies or scored calls); the chip above the list clears the filter, and the filter stays while you move between tabs until the range or source changes. The expand control at the right of a panel title opens the same chart over the page, wider and taller, with the same switch and tooltip. Each chart has a CSV download.
 

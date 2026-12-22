@@ -90,7 +90,7 @@ Docker Engine. No GPU required anywhere. Note that on Mac and
 Windows, Docker can't use your GPU for the local models regardless, so
 they run on CPU.
 
-**Tight on disk?** If you're using OpenAI or Groq, you don't need the three
+**Tight on disk?** If you're using OpenAI, Groq or Gemini, you don't need the
 local-model services at all, which takes the download from ~18 GB to ~6 GB.
 Step 3 of the quickstart has that command; you can add them any time later.
 
@@ -111,7 +111,7 @@ accounts need a small credit balance (Settings → Billing); five dollars
 is plenty to play with.
 
 **Groq (free, open models):** go to <https://console.groq.com/keys>,
-sign up, and create a key. Groq runs open models (Llama, Whisper) on a
+sign up, and create a key. Groq runs open models (GPT-OSS, Whisper) on a
 generous free tier, very fast.
 
 **Gemini (one key, Google):** go to <https://aistudio.google.com/apikey>,
@@ -119,7 +119,7 @@ sign in, and create a key. One key covers transcription, the brain and the
 voice; the Gemini voices are the most expressive of the hosted options.
 
 **No key?** The key-less option, **"Open source"** (fully on your machine),
-runs Whisper + Llama + Kokoro locally via **Ollama** (or point it at your
+runs Whisper + Qwen + Kokoro locally via **Ollama** (or point it at your
 own **vLLM** server instead; see [agents.md](agents.md)): free, private,
 key-less, works offline. It's also by far the most demanding: budget
 **~8 GB of RAM and ~25 GB of disk** (see the table above; the local
@@ -234,13 +234,16 @@ scrolling settles down and the API prints `Arya is ready` with the URL
 to open. Leave this window open. (Every later start is just
 `docker compose up`, and takes seconds.)
 
-**Using OpenAI or Groq?** Then you don't need the three local-model services
-(`ollama`, `speaches` and their model pullers), which is ~12 GB of that
+**Using OpenAI, Groq or Gemini?** Then you don't need the two local-model
+services (`ollama`, `speaches`) or their one-time model downloads, which is ~12 GB of that
 download. Start only what you need instead:
 
 ```bash
-docker compose up --build api agent-worker livekit postgres qdrant seaweedfs
+docker compose up --build api agent-worker arya-mcp livekit postgres qdrant seaweedfs
 ```
+
+`arya-mcp` runs the database connector and adds no download. Add
+`arya-whatsapp` too if the agent will answer on WhatsApp.
 
 Add them whenever you want the fully-local provider, or free local
 embeddings for document search:
@@ -263,11 +266,11 @@ reload.)
 
 ### Step 5: Create your agent
 
-Click **Create a new voice agent**, then either **Build agent from scratch**
-(pick your industry, name your business, state the goal; the prompt is
-generated for you) or pick a template for your industry (each one asks you
-to name your business and your agent before it can be saved). The next
-screen asks for just three things: the agent's name, your business name, and
+On the home page press **Create a voice agent** and pick your industry. Then
+either press **Build agent from scratch** (describe the business and the main
+goal; the prompt is generated for you) or choose one under **Use a
+template**. The next screen, **Name your agent and pick a voice provider**,
+asks for just three things: the agent's name, your business name, and
 your provider (OpenAI, Gemini, Groq, or fully local) with its **key** from
 earlier if one is needed. That is enough to talk to it. Documents, web
 search, memory, connectors, the model and voice pickers, and the generated
@@ -277,11 +280,12 @@ you from here.
 
 ### Step 6: Talk to it
 
-On the review screen press **▶ Test agent**, then press the **green call
+On the Preview screen press **Test agent**, then press the **green call
 button**; the call only starts when you do. Allow the microphone when the
 browser asks, and say hello. You can also type in the chat box: same agent,
 same conversation. Press the **red hang-up button** when done, and
-**Call again** whenever you like.
+**New conversation** whenever you like. To change anything later, open the
+agent from the home page and press **Edit agent**.
 
 **To shut everything down:** press `Ctrl+C` in the terminal, or run
 `docker compose down`. Your agent, keys, and documents are saved and will
@@ -369,8 +373,8 @@ Google key.
 | Needs | OpenAI key (paid) | Groq key (**free tier**) | nothing; key-less & private |
 | Feel | best quality | fast + smart, free | slowest; needs ~8 GB RAM |
 
-The OpenAI column's STT, LLM, and TTS + voice are each a dropdown on the
-abilities screen: a small curated set of current models, not one hardcoded
+The OpenAI column's STT, LLM, and TTS + voice are each a dropdown under
+**Advanced settings, Models and voice**: a small curated set of current models, not one hardcoded
 default (see `agents.md` → "Swap the OpenAI models" to add another).
 
 Typed chat rides LiveKit's `lk.chat` text stream into the **same live
@@ -379,7 +383,7 @@ session**: same brain, tools, documents, and memory as voice.
 <details>
 <summary><b>The Open source provider has two backends: Ollama and vLLM (click to expand)</b></summary>
 
-Both are picked on the abilities screen:
+Both are picked under **Advanced settings, Models and voice**:
 
 - **Ollama** overrides the brain (LLM) only; ears and voice always use
   the bundled Whisper/Kokoro (there's no usable speech route on Ollama
@@ -419,7 +423,7 @@ whatever your terminal printed.
 | The terminal only shows `http://0.0.0.0:8000` and it won't open | That's not an address you can visit; open **<http://localhost:8000>**. |
 | Call connects but the agent never speaks | Almost always the **host networking** setting (see "Before you start" #3), then `docker compose down` and `up` again. |
 | Browser never asks for the microphone | Use Chrome or Edge on `http://localhost:8000`; other hostnames need HTTPS. |
-| “Before this agent can run: … key is missing” | Paste the key on the abilities screen; the review screen lists exactly what's missing. |
+| “Before this agent can run: … key is missing” | Press **Edit agent** and paste the key under the provider you picked; the Preview screen lists exactly what's missing. |
 | Document stuck in `pending` | The first PDF downloads OCR models once, and scanned PDFs are slow. Give it a few minutes; `docker compose logs api`. |
 | Build fails with `no space left on device` or `failed to extract layer …` | **Out of disk** (it usually dies on the 8 GB `ollama` image). Follow the [full steps](docs/TROUBLESHOOTING.md#build-fails-with-failed-to-extract-layer--input-output-error-or-no-space-left-on-device) (they start with a gentler fix than clearing images), or [start lean](#requirements). |
 | `api` exits with `password authentication failed for user "arya"` | The `.env` password and the database volume disagree; delete **only** the `pg-data` volume. [Full steps](docs/TROUBLESHOOTING.md#postgres-password-authentication-failed); never `docker compose down -v`. |
@@ -436,7 +440,7 @@ but the app code on your machine for fast iteration. Requires
 [uv](https://docs.astral.sh/uv/) and Node 20+:
 
 ```bash
-docker compose up livekit postgres qdrant seaweedfs ollama ollama-init   # infra only
+docker compose up arya-mcp livekit postgres qdrant seaweedfs ollama ollama-init   # infra only
 ```
 
 ```bash

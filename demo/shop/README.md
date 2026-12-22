@@ -23,8 +23,8 @@ postgresql://shop_agent:...@localhost:5432/shopdemo
 
 ## Connect it to an agent
 
-Options, Connectors, **Add database**, paste that string with the host
-changed to `host.docker.internal` (the check runs inside a container, and
+Edit agent, Advanced settings, Connectors, **Add database**, paste that
+string with the host changed to `host.docker.internal` (the check runs inside a container, and
 so does the agent, and that name reaches the compose Postgres from both):
 
 ```
@@ -38,8 +38,8 @@ like any connector. A hosted database (Supabase, below) needs no host
 change at all.
 
 Run the script again whenever you want the shop back to its starting state.
-Pass `SHOP_AGENT_PASSWORD=...` to keep the password already pasted on
-Options, or paste the new string into the connection.
+Pass `SHOP_AGENT_PASSWORD=...` to keep the password already pasted
+in the app, or paste the new string into the connection.
 
 Without a shop-shaped database attached, the order desk keeps answering
 from its built-in fake data, exactly as before this database existed.
@@ -82,8 +82,8 @@ desk, so a second request for the same order fails at the database too.
 `policy.md` is the store's returns, refunds and delivery policy, written to
 agree with the seed: 30 days on large appliances and vacuums, 14 on small
 appliances and microwaves, orders still packing are cancelled rather than
-returned, one open return per order, the four return stages. Upload it in
-the agent's Knowledge section. The template already says policy comes only
+returned, one open return per order, the four return stages. Upload it
+under Edit agent, Advanced settings, Knowledge base (RAG). The template already says policy comes only
 from store documents, so with it uploaded the agent quotes these terms, and
 without it the agent says it does not have that detail. Orders never come
 from the document; the desk is the only source for those.
@@ -93,7 +93,7 @@ from the document; the desk is the only source for those.
 Supabase is Postgres. Create the same `shop_agent` role there, run
 `seed.sql` against it (from the schema section onward; the database already
 exists and Supabase does not allow creating one), and paste its connection
-string on Options with `?sslmode=require` on the end. Nothing in Arya
+string under Connectors with `?sslmode=require` on the end. Nothing in Arya
 changes: the check finds the same four tables and the order tools use it.
 
 ## Product pictures
