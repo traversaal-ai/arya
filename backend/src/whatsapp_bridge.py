@@ -54,6 +54,9 @@ logging.basicConfig(level=logging.INFO)
 
 API_URL = os.environ.get("ARYA_API_URL", "http://localhost:8000").rstrip("/")
 BRIDGE_PORT = int(os.environ.get("ARYA_WHATSAPP_PORT", "8030"))
+# Loopback: the tunnel or reverse proxy in front runs on this host, and the
+# container is host-networked, so 0.0.0.0 would put it on the whole network.
+BRIDGE_HOST = os.environ.get("ARYA_WHATSAPP_HOST", "127.0.0.1")
 
 # Quiet gap after the agent's last transcription segment before the buffer
 # is sent as one WhatsApp message. Long enough to let a multi-segment reply
@@ -1263,4 +1266,4 @@ async def health():
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=BRIDGE_PORT)
+    uvicorn.run(app, host=BRIDGE_HOST, port=BRIDGE_PORT)

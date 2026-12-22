@@ -352,11 +352,11 @@ text through the room.
 | `agent-worker` | The voice agent itself (LiveKit Agents, Python) | (none) |
 | `arya-mcp` | Arya's own MCP servers (the read-only Postgres connector) | 8020 (localhost only) |
 | `arya-whatsapp` | WhatsApp channel bridge: Meta's webhook in, a LiveKit room out | 8030 (localhost only) |
-| `postgres` | Conversations, transcripts, ingest queue | 5432 |
-| `qdrant` | Vector store for document search (RAG) | 6333 |
-| `seaweedfs` | Storage for uploaded documents | 8333, 8888 (browse them) |
-| `ollama` | Local embeddings + open-source chat model (Llama), the Ollama backend | 11434 |
-| `speaches` | Local speech-to-text (Whisper) **and** text-to-speech (Kokoro) for the open-source provider | 8010 |
+| `postgres` | Conversations, transcripts, ingest queue | 5432 (localhost only) |
+| `qdrant` | Vector store for document search (RAG) | 6333 (localhost only) |
+| `seaweedfs` | Storage for uploaded documents | 8333, 8888 (browse them; localhost only) |
+| `ollama` | Local embeddings + open-source chat model (Llama), the Ollama backend | 11434 (localhost only) |
+| `speaches` | Local speech-to-text (Whisper) **and** text-to-speech (Kokoro) for the open-source provider | 8010 (localhost only) |
 
 ### The voice pipeline
 
