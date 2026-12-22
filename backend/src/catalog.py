@@ -266,7 +266,7 @@ SEEDS: dict[str, object] = {
              "label": "Gemini 3.8 Flash Lite TTS",
              "hint": "faster, cheaper"},
         ],
-        "voices": ["Zephyr", "Kore", "Aoede", "Puck", "Charon"],
+        "voices": ["Zephyr", "Callirrhoe", "Kore", "Aoede", "Puck", "Charon"],
     },
     # Lightweight local defaults, chosen for CPU-only ~8 GB machines.
     # llm_model: Qwen3.5 2B is Apache-2.0 (no "Built with Llama" notice),
