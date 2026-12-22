@@ -68,6 +68,7 @@ export function evalScore(evals) {
    connection lost a timeout or media failure with no leave. Best effort,
                    not a fact: a backgrounded mobile browser can look the
                    same, hence the softer wording
+   error           a model kept failing, or the call could not be set up
    unknown         nothing was recorded (crash, restart, or a call from
                    before this tracking existed). Deliberately not a claim
                    about what happened, which is why the old
@@ -77,6 +78,7 @@ const ENDING_LABEL = {
   inactivity: "ended after silence",
   time_limit: "hit the time limit",
   connection_lost: "connection lost",
+  error: "ended by an error",
   unknown: "unknown",
 };
 

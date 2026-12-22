@@ -54,7 +54,7 @@ How to read the stage bar: the four segments are drawn in proportion to their p5
 |---|---|---|---|
 | Calls, average length, turns per call | Volume and shape of traffic in the window | `conversations` and `messages` | Insights cards |
 | Interrupted | Share of voice calls (only those recorded after the flag was introduced; older calls are left out, not counted as zero) where the caller cut the agent off mid-reply, and the total count. Some is normal; a high share means replies run too long; near zero next to many "ended after silence" calls means callers never get a word in | `interrupted` flag the SDK sets on the agent's message | Insights "Interrupted" card; "cut off" mark under the reply; count in the transcript stats line |
-| How calls end | Caller ended, ended after silence (3-minute inactivity watchdog), hit the time limit, connection lost, unknown | `ended_reason` stamped by the API, the worker's watchdog, and the LiveKit disconnect reason | Insights "How calls end"; transcript header |
+| How calls end | Caller ended, ended after silence (3-minute inactivity watchdog), hit the time limit, connection lost, ended by an error (a model kept failing, or the call could not be set up), unknown | `ended_reason` stamped by the API, the worker's watchdog, and the LiveKit disconnect reason | Insights "How calls end"; transcript header |
 | Turned away | Visitors refused by the simultaneous-calls cap, the daily cap, or the rate limiter | `session_refusals`, aggregated per minute | Insights "Turned away"; "Refused today" on Share and embed |
 | Text sessions | Typed chats in the window, excluded from every speed number | No answer carries voice timings | Insights, under Response speed; transcript stats line |
 
@@ -89,7 +89,7 @@ Judged after the call ends, in the background, by a cloud model (OpenAI, Groq or
 
 **Per-answer judging** uses one combined LLM call per substantive answer (greeting and "thanks, bye" turns are skipped) with the last few exchanges as context. An answer that received document context carries the excerpts the agent was given into that same call (up to 1,200 characters per excerpt, 6,000 in all), and the judge returns three more verdicts: faithfulness, context relevance and whether the answer drew on the excerpts. No extra call, no extra wait. Each judged reply shows its marks under the bubble, reasoning on hover: accuracy and relevancy on every judged reply, faithful, context and documents used on the replies that had excerpts.
 
-**Backup judge.** Any check the primary judge model fails on (rate limit, model access, a flaky verdict) is retried on a second model of the same provider; the transcript notes which checks used it. Defaults: OpenAI `gpt-4.1-mini` then `gpt-4o-mini`; Groq `openai/gpt-oss-120b` then `openai/gpt-oss-20b`; Gemini `gemini-3.5-flash-lite` then `gemini-3.5-flash`. Overridable with `EVALS_JUDGE_MODEL_*` and `EVALS_JUDGE_FALLBACK_*` environment variables on the worker.
+**Backup judge.** Any check the primary judge model fails on (rate limit, model access, a flaky verdict) is retried on a second model of the same provider; the transcript notes which checks used it. Defaults: OpenAI `gpt-5.6-luna` then `gpt-5.6-terra`, both with reasoning off; Groq `openai/gpt-oss-120b` then `openai/gpt-oss-20b`; Gemini `gemini-3.5-flash-lite` then `gemini-3.5-flash`. Overridable with `EVALS_JUDGE_MODEL_*` and `EVALS_JUDGE_FALLBACK_*` environment variables on the worker.
 
 ## 7. Not measured yet
 

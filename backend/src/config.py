@@ -15,11 +15,14 @@ environment variables with docker-compose-friendly defaults.
 """
 
 import json
+import logging
 import os
 import pathlib
 import re
 
 import catalog
+
+logger = logging.getLogger("config")
 
 BACKEND_DIR = pathlib.Path(__file__).parent.parent
 DATA_DIR = BACKEND_DIR / "data"
@@ -288,12 +291,21 @@ def load_template(template_id: str) -> dict | None:
     return cfg
 
 
-def load_active() -> dict:
-    """The active agent, falling back to the first template on first run."""
+def active_agent() -> dict | None:
+    """The agent the owner activated, or None. A call uses this one: a
+    template nobody chose must never answer a real caller."""
     try:
         return normalize_tools(json.loads(ACTIVE_PATH.read_text()))
     except (FileNotFoundError, json.JSONDecodeError):
-        pass
+        return None
+
+
+def load_active() -> dict:
+    """The active agent, falling back to the first template on first run:
+    the screens need something to show before an agent exists."""
+    cfg = active_agent()
+    if cfg is not None:
+        return cfg
     for tpl in list_templates():
         cfg = load_template(tpl["id"])
         if cfg:
@@ -357,7 +369,11 @@ def load_saved_agent(agent_id: str) -> dict | None:
     path = _agent_path(agent_id)
     if path is None or not path.is_file():
         return None
-    return normalize_tools(json.loads(path.read_text()))
+    try:
+        return normalize_tools(json.loads(path.read_text()))
+    except json.JSONDecodeError as e:
+        logger.error(f"saved agent '{agent_id}' is not readable: {e}")
+        return None
 
 
 def delete_saved_agent(agent_id: str) -> bool:
@@ -402,6 +418,19 @@ def embedding_profile(cfg: dict, keys: dict) -> dict:
     }
 
 
+def rag_min_score(cfg: dict) -> float | None:
+    """The agent's own rag.min_score, else the one its embedding model was
+    given in the catalog."""
+    own = (cfg.get("rag") or {}).get("min_score")
+    name = embedding_profile(cfg, {})["name"]
+    # Every template used to ship Nomic's 0.55, whatever model the agent
+    # went on to use. On OpenAI's scale that drops most good passages.
+    if own is not None and not (own == 0.55 and name != "nomic"):
+        return own
+    profiles = {p["id"]: p for p in catalog.get("embedding_profiles")}
+    return profiles[name].get("min_score")
+
+
 # How a channel answers: one way or the other, never both. The legacy
 # names are the ones the first build shipped with and are still sitting in
 # stored rows, so they stay readable forever.
@@ -439,6 +468,7 @@ def vision_capable(cfg: dict) -> bool:
         model = (cfg.get("llm", {}) or {}).get("model") or catalog.get(
             "openai_defaults"
         )["llm_model"]
+        model = catalog.openai_model(model)
         for source in (catalog.get("openai_models"),
                        catalog.SEEDS["openai_models"]):
             entry = next(
@@ -522,12 +552,10 @@ def _connector_problems(cfg: dict, keys: dict, connections: list[dict]) -> list[
     return problems
 
 
-def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> list[str]:
-    """Human-readable problems that would stop this agent from running.
-
-    `connections` is an optional snapshot of the connections table (the API
-    passes it; the worker and tests pass nothing). None skips the connector
-    checks so this stays sync and DB-free."""
+def start_problems(cfg: dict, keys: dict) -> list[str]:
+    """What makes a call impossible: without these there is no language
+    model, no hearing or no voice. The worker checks them before it builds
+    a session, the API before it opens a room."""
     problems = []
     provider = cfg.get("provider", "openai")
     if provider not in catalog.SUPPORTED_PROVIDERS:
@@ -537,6 +565,18 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
         )
     elif provider == "openai" and not keys.get("openai"):
         problems.append("OpenAI API key is missing — add it in Setup.")
+    elif provider == "openai":
+        # Language models are switched to their replacement by themselves
+        # (catalog.openai_model); speech has none to switch to.
+        d = catalog.get("openai_defaults")
+        for stage, key, what in (("tts", "tts_model", "voice"),
+                                 ("stt", "stt_model", "speech to text")):
+            model = (cfg.get(stage) or {}).get("model") or d[key]
+            if catalog.openai_retired(model):
+                problems.append(
+                    f"OpenAI has switched off the {what} model '{model}'."
+                    " Pick another model or provider in Options."
+                )
     elif provider == "groq" and not keys.get("groq"):
         problems.append("Groq API key is missing — add it in Setup.")
     elif provider == "gemini" and not keys.get("gemini"):
@@ -552,6 +592,36 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
             problems.append(
                 "vLLM backend needs an LLM endpoint URL — add it in Options."
             )
+    return problems
+
+
+def _chunking_problems(rag_cfg: dict) -> list[str]:
+    size = rag_cfg.get("chunk_size")
+    overlap = rag_cfg.get("chunk_overlap")
+    if size is None and overlap is None:
+        return []
+    import rag  # pulls in Qdrant and OpenAI, which most callers never need
+
+    size = rag.CHUNK_SIZE if size is None else size
+    overlap = rag.CHUNK_OVERLAP if overlap is None else overlap
+    ok = all(isinstance(v, int) and not isinstance(v, bool) for v in (size, overlap))
+    if ok and 0 <= overlap < size:
+        return []
+    return [
+        f"Document chunks of {size} characters cannot overlap by {overlap}:"
+        " rag.chunk_overlap must be 0 or more and smaller than rag.chunk_size."
+    ]
+
+
+def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> list[str]:
+    """Human-readable problems that would stop this agent from running.
+
+    `connections` is an optional snapshot of the connections table (the API
+    passes it; the worker and tests pass nothing). None skips the connector
+    checks so this stays sync and DB-free."""
+    problems = start_problems(cfg, keys)
+    provider = cfg.get("provider", "openai")
+    problems += _chunking_problems(cfg.get("rag") or {})
     cap = cfg.get("llm", {}).get("max_response_tokens")
     if cap is not None:
         # 0 = cap off; otherwise below ~50 tokens even a compliant one-

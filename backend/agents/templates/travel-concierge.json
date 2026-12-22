@@ -22,7 +22,7 @@
     ]
   },
   "llm": {
-    "model": "gpt-4.1-mini",
+    "model": "gpt-5.6-luna",
     "temperature": 0.1
   },
   "tts": {
@@ -68,7 +68,7 @@
   },
   "rag": {
     "enabled": false,
-    "embedding_profile": "nomic",
+    "embedding_profile": "openai",
     "ocr": "auto",
     "allowed_formats": [
       ".pdf",
@@ -78,7 +78,7 @@
     ],
     "top_k": 5,
     "query_context_turns": 1,
-    "min_score": 0.55,
+    "min_score": null,
     "timeout_s": 2.0
   },
   "greeting": "Hello! I'm {agent_name} from {business_name}. Where would you like to go on your next trip?",

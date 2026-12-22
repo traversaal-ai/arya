@@ -9,7 +9,7 @@ This file is informational and is not legal advice. Before deploying an agent co
 | Provider pipeline | Stage | Model | License / governing terms | Commercial use |
 |---|---|---|---|---|
 | OpenAI | STT | `gpt-4o-mini-transcribe` (and catalog alternatives) | [OpenAI Business Terms](https://openai.com/policies/may-2025-business-terms/) | Yes. You own the output; outputs may not be used to train competing models |
-| OpenAI | LLM | `gpt-4o-mini` (and catalog alternatives) | [OpenAI Business Terms](https://openai.com/policies/may-2025-business-terms/) | Yes, same terms |
+| OpenAI | LLM | `gpt-5.6-luna` (and catalog alternatives) | [OpenAI Business Terms](https://openai.com/policies/may-2025-business-terms/) | Yes, same terms |
 | OpenAI | TTS | `gpt-4o-mini-tts` (and catalog alternatives) | [OpenAI Business Terms](https://openai.com/policies/may-2025-business-terms/) | Yes, same terms |
 | Groq | STT | Whisper `large-v3-turbo` | [MIT](https://github.com/openai/whisper) | Yes |
 | Groq | LLM | GPT-OSS 120B | [Apache-2.0](https://huggingface.co/openai/gpt-oss-120b) | Yes |

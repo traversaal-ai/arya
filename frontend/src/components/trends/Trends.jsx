@@ -21,6 +21,7 @@ const ENDING_LABEL = {
   inactivity: "ended after silence",
   time_limit: "hit the time limit",
   connection_lost: "connection lost",
+  error: "ended by an error",
   unknown: "unknown",
 };
 const CHECK_LABEL = {
@@ -219,7 +220,7 @@ export default function Trends({ tab, data, onPick, breakdown }) {
             <TrendChart labels={labels} bucket={bucket} csvName="endings" mode="bars" onPick={pick(null)}
               series={Object.entries(s.endings)
                 .filter(([, v]) => v.some((x) => x > 0))
-                .map(([k, v]) => ({ key: k, label: ENDING_LABEL[k] || k, values: v, tone: k === "connection_lost" ? "bad" : undefined }))} />
+                .map(([k, v]) => ({ key: k, label: ENDING_LABEL[k] || k, values: v, tone: k === "connection_lost" || k === "error" ? "bad" : undefined }))} />
           </Panel>
           <div className="trend-pair">
             <Panel title="Calls with a cut-off reply" info="Share of voice calls where the caller spoke over the agent mid-reply. Some is normal; a high share means replies run too long.">

@@ -29,7 +29,8 @@ BUCKETS = {
 }
 MAX_DAYS = 90
 # Same vocabulary as the existing endings card; anything else folds into unknown.
-ENDINGS = ("user_ended", "inactivity", "time_limit", "connection_lost", "unknown")
+ENDINGS = ("user_ended", "inactivity", "time_limit", "connection_lost", "error",
+           "unknown")
 REFUSAL_REASONS = ("concurrent_limit", "daily_limit", "rate_limited")
 
 

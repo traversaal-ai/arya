@@ -19,12 +19,12 @@
   "memory": { "enabled": false, "scope": "agent", "max_writes_per_call": 20 },
   "rag": {
     "enabled": false,
-    "embedding_profile": "nomic",
+    "embedding_profile": "openai",
     "ocr": "auto",
     "allowed_formats": [".pdf", ".docx", ".md", ".txt"],
     "top_k": 5,
     "query_context_turns": 1,
-    "min_score": 0.55,
+    "min_score": null,
     "timeout_s": 2.0
   },
   "greeting": "",

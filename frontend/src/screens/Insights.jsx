@@ -187,6 +187,7 @@ const ENDING_ORDER = [
   "inactivity",
   "time_limit",
   "connection_lost",
+  "error",
   "unknown",
 ];
 
