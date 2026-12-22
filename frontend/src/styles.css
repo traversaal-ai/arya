@@ -424,7 +424,8 @@ p { text-wrap: pretty; }
 .opt:hover { border-color: var(--line-2); }
 .opt.on { border-color: var(--accent-line); background: var(--accent-wash); }
 .opt input[type="radio"], .opt input[type="checkbox"] { margin-top: 3px; accent-color: var(--accent); }
-.opt-body { flex: 1; }
+/* min-width: a long document name shortens instead of widening the page. */
+.opt-body { flex: 1; min-width: 0; }
 .opt-title { font-size: 15px; font-weight: 500; color: var(--ink); display: flex; align-items: center; }
 .opt-desc { font-size: 13px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
 .opt-extra { margin-top: 10px; }
@@ -1516,7 +1517,7 @@ button.doc .doc-name { color: var(--green-ink); }
   flex-wrap: wrap;
 }
 .ins-filters .label { margin: 0; }
-.select.slim { width: auto; min-height: 40px; padding: 8px 30px 8px 14px; font-size: 13.5px; border-radius: var(--r-pill); background-color: var(--panel); }
+.select.slim { width: auto; max-width: 100%; min-height: 40px; padding: 8px 30px 8px 14px; font-size: 13.5px; border-radius: var(--r-pill); background-color: var(--panel); }
 /* Date inputs borrow .select's pill look, but the 30px right padding is
    space reserved for a <select> chevron they don't have: it read as a
    dead gap after the native calendar icon. */
