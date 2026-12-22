@@ -347,6 +347,11 @@ def list_saved_agents() -> list[dict]:
                 "description": cfg.get("description", ""),
                 "icon": cfg.get("icon", "🤖"),
                 "industry": (cfg.get("business") or {}).get("industry", ""),
+                # Shown beside the name, so two agents called the same thing
+                # can still be told apart in every list.
+                "business_name": (cfg.get("business") or {}).get(
+                    "business_name", ""
+                ),
                 "template_id": cfg.get("template_id"),
             }
         )
@@ -466,6 +471,13 @@ def vision_capable(cfg: dict) -> bool:
 
 # ─── validation ──────────────────────────────────────────────────────────────
 
+# How long a call may stay silent before the agent ends it, in seconds. The
+# worker speaks its warning 30 seconds before the end, so anything shorter
+# than that has no room for one.
+SILENCE_MIN_S = 30
+SILENCE_MAX_S = 1800
+
+
 def connector_type(type_id: str) -> dict | None:
     """The connectors registry entry for a type id, or None if unknown."""
     return next(
@@ -490,25 +502,25 @@ def _connector_problems(cfg: dict, keys: dict, connections: list[dict]) -> list[
         row = by_id.get(cid)
         if row is None:
             problems.append(
-                f"Connector '{cid}' was removed. Detach it in Options."
+                f"Connector '{cid}' was removed. Detach it in Edit agent."
             )
             continue
         entry = connector_type(row["type"]) or {}
         label = entry.get("label", row["type"])
         if row["status"] in ("needs_auth", "pending_auth"):
             problems.append(
-                f"{label} '{row['name']}' needs sign-in. Open Options and"
-                " click Sign in."
+                f"{label} '{row['name']}' needs sign-in. Open Edit agent"
+                " and click Sign in."
             )
         elif row["status"] == "error":
             problems.append(
                 f"Connector '{row['name']}' failed its last check. Open"
-                " Options and click Test."
+                " Edit agent and click Test."
             )
         if not att.get("allowed_tools"):
             problems.append(
                 f"Connector '{row['name']}' has no tools selected. Pick at"
-                " least one in Options."
+                " least one in Edit agent."
             )
         key_names = (entry.get("oauth") or {}).get("keys") or {}
         if entry.get("auth") == "oauth" and not (
@@ -517,7 +529,7 @@ def _connector_problems(cfg: dict, keys: dict, connections: list[dict]) -> list[
         ):
             problems.append(
                 f"{label} is attached but its OAuth client id and secret"
-                " are missing. Add them in Options."
+                " are missing. Add them in Edit agent."
             )
     return problems
 
@@ -536,11 +548,11 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
             f"Provider '{provider}' isn't supported — use '{supported}'."
         )
     elif provider == "openai" and not keys.get("openai"):
-        problems.append("OpenAI API key is missing — add it in Setup.")
+        problems.append("The OpenAI API key is missing. Add it in Edit agent.")
     elif provider == "groq" and not keys.get("groq"):
-        problems.append("Groq API key is missing — add it in Setup.")
+        problems.append("The Groq API key is missing. Add it in Edit agent.")
     elif provider == "gemini" and not keys.get("gemini"):
-        problems.append("Google API key is missing. Add it in Setup.")
+        problems.append("The Google API key is missing. Add it in Edit agent.")
     elif provider == "local":
         lcl = cfg.get("local", {}) or {}
         # Ollama always has a bundled fallback (http://localhost:11434); vLLM
@@ -550,7 +562,8 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
             lcl.get("vllm", {}).get("llm_url") or ""
         ).strip():
             problems.append(
-                "vLLM backend needs an LLM endpoint URL — add it in Options."
+                "The vLLM backend needs an LLM endpoint URL. Add it in Edit"
+                " agent."
             )
     cap = cfg.get("llm", {}).get("max_response_tokens")
     if cap is not None:
@@ -562,6 +575,18 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
             problems.append(
                 "llm.max_response_tokens must be 0 (off) or 50-2000."
             )
+    # The silence timer ends a live call, so a zero or a typo here would hang
+    # up on people. Same limits as the field in Edit agent.
+    silence = (cfg.get("session") or {}).get("inactivity_timeout_s")
+    if silence is not None and (
+        not isinstance(silence, (int, float)) or isinstance(silence, bool)
+        or not SILENCE_MIN_S <= silence <= SILENCE_MAX_S
+    ):
+        problems.append(
+            "The silence limit must be between"
+            f" {SILENCE_MIN_S} and {SILENCE_MAX_S} seconds. Change it in Edit"
+            " agent."
+        )
     if cfg.get("tools", {}).get("web_search"):
         ok, why = search_ready(cfg, keys)
         if not ok:
@@ -577,7 +602,7 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
         and not keys.get("openai")
     ):
         problems.append(
-            "RAG uses OpenAI embeddings but the OpenAI key is missing."
+            "Documents use the OpenAI search index but the OpenAI key is missing."
         )
     # AI-judged evals need a cloud judge (reliable forced tool-calls; see
     # providers.build_judge_llm). judge_provider "agent" follows the
@@ -590,7 +615,7 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
         if judge == "local":
             problems.append(
                 "AI evaluation needs an OpenAI, Groq or Gemini judge. Pick"
-                " one as the judge in Options, or turn evaluation off."
+                " one as the judge in Edit agent, or turn evaluation off."
             )
         elif judge not in labels:
             problems.append(f"evals.judge_provider '{choice}' isn't supported.")

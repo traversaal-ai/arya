@@ -899,6 +899,9 @@ def test_validate_reports_connector_problems():
     problems = config.validate(cfg, KEYS, connections=rows)
     text = " ".join(problems)
     assert "needs sign-in" in text
+    # The screen's button is called "Edit agent"; there is no "Options" or
+    # "Setup" to look for.
+    assert "Edit agent" in text and "Options" not in text and "Setup" not in text
     assert "OAuth client id and secret are missing" in text
     assert "no tools selected" in text
     assert "failed its last check" in text
@@ -1096,3 +1099,15 @@ async def test_build_toolsets_without_attachments_is_a_noop():
         {}, _StubPool([]), {}, is_public=False, taken_names=set(),
     )
     assert toolsets == [] and live == []
+
+
+def test_silence_limit_is_checked_and_missing_keys_name_a_real_screen():
+    cfg = {"provider": "openai", "session": {"inactivity_timeout_s": 180}}
+    assert config.validate(cfg, KEYS) == []
+    for bad in (0, 5, 4000, "180", True):
+        cfg["session"]["inactivity_timeout_s"] = bad
+        assert any("silence limit" in p for p in config.validate(cfg, KEYS)), bad
+    assert config.validate({"provider": "openai"}, KEYS) == []
+    for provider in ("openai", "groq", "gemini"):
+        problems = config.validate({"provider": provider}, {})
+        assert problems and all("Edit agent" in p for p in problems)
