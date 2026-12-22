@@ -212,6 +212,18 @@ function catalogOptions(list, currentId) {
   return opts;
 }
 
+// The closed box is too narrow for a hint, and an end date cut off in it is a
+// warning nobody reads: the chosen model's hint is written under the box, and
+// the rest of the list keeps theirs beside the name.
+function modelOptionText(m, currentId) {
+  return m.hint && m.id !== currentId ? `${m.label} (${m.hint})` : m.label;
+}
+
+function ModelHint({ id, list, value }) {
+  const hint = catalogOptions(list, value).find((m) => m.id === value)?.hint;
+  return hint ? <p id={id} className="hint">{hint}</p> : null;
+}
+
 // Non-blocking hint for the local-provider model fields: Ollama tags are
 // `name:tag` (or `hf.co/...` for GGUF passthrough); vLLM/HuggingFace ids are
 // `org/repo`. Deliberately imprecise — `myorg/mymodel:3b` is a legitimate
@@ -1535,46 +1547,52 @@ export default function Options({
                     <label className="label" htmlFor={sttId}>Ears (speech to text)</label>
                     <select
                       id={sttId}
+                      aria-describedby={`${sttId}-hint`}
                       className="select"
                       value={sttModel}
                       onChange={(e) => setSttModel(e.target.value)}
                     >
                       {catalogOptions(models?.stt, sttModel).map((m) => (
                         <option key={m.id} value={m.id} title={m.id}>
-                          {m.label}{m.hint ? ` (${m.hint})` : ""}
+                          {modelOptionText(m, sttModel)}
                         </option>
                       ))}
                     </select>
+                    <ModelHint id={`${sttId}-hint`} list={models?.stt} value={sttModel} />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label className="label" htmlFor={llmId}>Brain (language model)</label>
                     <select
                       id={llmId}
+                      aria-describedby={`${llmId}-hint`}
                       className="select"
                       value={llmModel}
                       onChange={(e) => setLlmModel(e.target.value)}
                     >
                       {catalogOptions(models?.llm, llmModel).map((m) => (
                         <option key={m.id} value={m.id} title={m.id}>
-                          {m.label}{m.hint ? ` (${m.hint})` : ""}
+                          {modelOptionText(m, llmModel)}
                         </option>
                       ))}
                     </select>
+                    <ModelHint id={`${llmId}-hint`} list={models?.llm} value={llmModel} />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label className="label" htmlFor={ttsId}>Voice (text to speech)</label>
                     <select
                       id={ttsId}
+                      aria-describedby={`${ttsId}-hint`}
                       className="select"
                       value={ttsModel}
                       onChange={(e) => setTtsModel(e.target.value)}
                     >
                       {catalogOptions(models?.tts, ttsModel).map((m) => (
                         <option key={m.id} value={m.id} title={m.id}>
-                          {m.label}{m.hint ? ` (${m.hint})` : ""}
+                          {modelOptionText(m, ttsModel)}
                         </option>
                       ))}
                     </select>
+                    <ModelHint id={`${ttsId}-hint`} list={models?.tts} value={ttsModel} />
                   </div>
                 </div>
                 <div className="field" style={{ marginTop: 10, marginBottom: 0 }}>
@@ -1616,6 +1634,7 @@ export default function Options({
                         this row lines up with the OpenAI one. */}
                     <select
                       id={gSttId}
+                      aria-describedby={`${gSttId}-hint`}
                       className="select"
                       value={geminiModels?.stt?.[0]?.id || ""}
                       disabled
@@ -1623,40 +1642,45 @@ export default function Options({
                     >
                       {(geminiModels?.stt || []).map((m) => (
                         <option key={m.id} value={m.id} title={m.id}>
-                          {m.label}{m.hint ? ` (${m.hint})` : ""}
+                          {m.label}
                         </option>
                       ))}
                     </select>
+                    <ModelHint id={`${gSttId}-hint`} list={geminiModels?.stt} value={geminiModels?.stt?.[0]?.id} />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label className="label" htmlFor={gLlmId}>Brain (language model)</label>
                     <select
                       id={gLlmId}
+                      aria-describedby={`${gLlmId}-hint`}
                       className="select"
                       value={geminiLlm}
                       onChange={(e) => setGeminiLlm(e.target.value)}
                     >
                       {catalogOptions(geminiModels?.llm, geminiLlm).map((m) => (
                         <option key={m.id} value={m.id} title={m.id}>
-                          {m.label}{m.hint ? ` (${m.hint})` : ""}
+                          {modelOptionText(m, geminiLlm)}
                         </option>
                       ))}
                     </select>
+                    <ModelHint id={`${gLlmId}-hint`} list={geminiModels?.llm} value={geminiLlm} />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label className="label" htmlFor={gTtsId}>Voice (text to speech)</label>
                     <select
                       id={gTtsId}
+                      aria-describedby={`${gTtsId}-hint`}
                       className="select"
                       value={geminiTts}
                       onChange={(e) => setGeminiTts(e.target.value)}
                     >
                       {catalogOptions(geminiModels?.tts, geminiTts).map((m) => (
                         <option key={m.id} value={m.id} title={m.id}>
-                          {m.label}{m.hint ? ` (${m.hint})` : ""}
+                          {modelOptionText(m, geminiTts)}
                         </option>
                       ))}
                     </select>
+                    <ModelHint id={`${gTtsId}-hint`} list={geminiModels?.tts} value={geminiTts} />
                   </div>
                 </div>
                 <div className="field" style={{ marginTop: 10, marginBottom: 0 }}>
