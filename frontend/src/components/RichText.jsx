@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { hostOf, safeHref } from "../safeHref.js";
+import { hostOf, safeHref, safeLink } from "../safeHref.js";
 import { isPlain, parseRichText } from "../richtext.js";
 
 // Agent text with its links, emails, bold, lists and paragraphs rendered.
@@ -48,12 +48,15 @@ function Runs({ runs }) {
           </a>
         );
       }
-      case "email":
+      case "email": {
+        const href = safeLink(r.href);
+        if (!href) return r.v;
         return (
-          <a key={i} className="rt-link" href={r.href}>
+          <a key={i} className="rt-link" href={href}>
             {r.v}
           </a>
         );
+      }
       default:
         return r.v;
     }

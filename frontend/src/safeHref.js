@@ -10,10 +10,11 @@
      plain text instead of a dead or dangerous link;
    - the display host drops a leading www. so cards read "github.com". */
 
-export function safeHref(url) {
+// `base` is only for addresses our own server hands out as a path.
+export function safeHref(url, base) {
   if (typeof url !== "string" || !url.trim()) return null;
   try {
-    const u = new URL(url);
+    const u = new URL(url, base);
     return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
   } catch {
     return null;
@@ -37,4 +38,16 @@ export function linkKey(href) {
   } catch {
     return href;
   }
+}
+
+/* The same rule for links that may also point inside this app or at a mail
+   address: operator docs, connector guides and emails in agent text. Allowed
+   on top of http(s) are "mailto:" and this app's own "#/screen" addresses.
+   Everything else gives null, and callers render plain text. */
+export function safeLink(url) {
+  if (typeof url !== "string") return null;
+  const raw = url.trim();
+  if (/^#\/[\w\-/]*$/.test(raw)) return raw;
+  if (/^mailto:[^\s<>"']+@[^\s<>"']+$/i.test(raw)) return raw;
+  return safeHref(raw);
 }

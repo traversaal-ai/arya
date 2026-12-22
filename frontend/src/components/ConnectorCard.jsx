@@ -1,6 +1,7 @@
 import Icon from "./Icon.jsx";
 import InfoIcon from "./InfoIcon.jsx";
 import { inline } from "./Markdown.jsx";
+import { safeLink } from "../safeHref.js";
 
 /* One connector TYPE on the Options screen (Google Calendar, Custom MCP
    server): its saved connections as rows, each with a status chip, Test /
@@ -75,10 +76,10 @@ export default function ConnectorCard({
                   ))}
                 </ol>
               )}
-              {type.docs_link && (
+              {safeLink(type.docs_link) && (
                 <>
                   <br />
-                  <a href={type.docs_link} target="_blank" rel="noreferrer">
+                  <a href={safeLink(type.docs_link)} target="_blank" rel="noreferrer">
                     Step-by-step guide
                   </a>
                 </>

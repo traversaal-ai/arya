@@ -12,6 +12,7 @@ import SourceCards from "./SourceCards.jsx";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import CopyField from "./CopyField.jsx";
 import ErrorNote from "./ErrorNote.jsx";
+import Icon from "./Icon.jsx";
 import { hostOf, safeHref } from "../safeHref.js";
 import { withWrittenAddresses } from "../spokenEmail.js";
 
@@ -631,12 +632,12 @@ export default function ConvDetail({
         <div className="sum" style={{ marginTop: 18 }}>
           <a
             className="chip chip-btn itin-btn"
-            href={`/api/artifacts/${conv.artifact_id}`}
+            href={`/api/artifacts/${encodeURIComponent(conv.artifact_id)}`}
             target="_blank"
             rel="noreferrer"
             title={conv.artifact_title || "Itinerary"}
           >
-            ✈️ View itinerary
+            <Icon name="file" className="inline" /> View itinerary
           </a>
         </div>
       )}
