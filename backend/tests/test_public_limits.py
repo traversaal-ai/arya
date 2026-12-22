@@ -1,6 +1,7 @@
 """The limits on a published agent: which address they count, and which
 sessions hold a slot."""
 
+import pathlib
 import types
 import uuid
 
@@ -63,6 +64,31 @@ async def test_one_address_runs_out_and_the_bridge_does_not(monkeypatch):
     assert [await start() for _ in range(3)] == [401, 401, 429]
     assert await start(**{"X-Arya-Bridge-Token": "bridge"}) == 401
     assert await start(**{"X-Arya-Bridge-Token": "guess"}) == 429
+
+
+async def test_the_hourly_refusal_is_recorded_for_the_owner(monkeypatch):
+    monkeypatch.setattr(api, "_ip_limiter", api._SlidingLimiter(0))
+    monkeypatch.setattr(api, "_ip_hour_limiter", api._SlidingLimiter(1, 3600))
+    api._ip_hour_limiter.allow("203.0.113.9")
+    recorded = []
+
+    async def resolve(_request):
+        return {"id": "dep-1"}
+
+    async def record(dep_id, reason):
+        recorded.append((dep_id, reason))
+
+    monkeypatch.setattr(api, "_resolve_pk", resolve)
+    monkeypatch.setattr(api, "_record_refusal", record)
+    with pytest.raises(HTTPException) as e:
+        await api.public_start_session(_request())
+    assert e.value.status_code == 429 and recorded == [("dep-1", "rate_limited")]
+
+
+def test_compose_passes_the_public_limits_on():
+    compose = (pathlib.Path(__file__).parents[2] / "docker-compose.yml").read_text()
+    for name in ("PER_MIN", "PER_IP_PER_MIN", "PER_IP_PER_HOUR"):
+        assert f"PUBLIC_SESSION_RATE_{name}: ${{PUBLIC_SESSION_RATE_{name}:-" in compose
 
 
 class _Pool:

@@ -165,6 +165,9 @@ services:
       ARYA_SECRET_KEY: ${ARYA_SECRET_KEY:?missing — run ./scripts/init.sh first}  # decrypts stored keys and tokens (secretbox.py)
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}      # generates share links/snippets
       ARYA_PROXY_HOPS: ${ARYA_PROXY_HOPS:-1}     # reverse proxies in front of an https engine (see .env.example)
+      PUBLIC_SESSION_RATE_PER_MIN: ${PUBLIC_SESSION_RATE_PER_MIN:-10}  # visitor call starts per published agent
+      PUBLIC_SESSION_RATE_PER_IP_PER_MIN: ${PUBLIC_SESSION_RATE_PER_IP_PER_MIN:-5}  # and per address
+      PUBLIC_SESSION_RATE_PER_IP_PER_HOUR: ${PUBLIC_SESSION_RATE_PER_IP_PER_HOUR:-30}
       ARYA_RETENTION_DAYS: ${ARYA_RETENTION_DAYS:-0}  # delete calls and their logs after this many days; 0 = keep
       ARYA_ITINERARY_LINK_DAYS: ${ARYA_ITINERARY_LINK_DAYS:-180}  # itinerary links expire this long after the last change; 0 = never
       ARYA_WEBHOOK_BASE_URL: ${ARYA_WEBHOOK_BASE_URL:-}  # public origin that reaches arya-whatsapp (tunnel or proxy)

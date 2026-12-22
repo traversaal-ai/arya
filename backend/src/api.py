@@ -7,6 +7,7 @@ Run from backend/:  uv run uvicorn api:app --app-dir src --port 8000
 """
 
 import asyncio
+import contextlib
 import base64
 import datetime
 import hashlib
@@ -4841,9 +4842,17 @@ async def public_start_session(
     # and it proves itself with a token.
     bridge = visitors.is_bridge_request(request.headers.get("x-arya-bridge-token"))
     ip = _client_ip(request)
-    if not bridge and not (_ip_limiter.allow(ip) and _ip_hour_limiter.allow(ip)):
+    if not bridge and not _ip_limiter.allow(ip):
         raise HTTPException(
             429, "too many call attempts from this address, slow down"
+        )
+    if not bridge and not _ip_hour_limiter.allow(ip):
+        # Recorded, unlike the one above: a whole office can share an address,
+        # so the owner has to see it. The limit above keeps the lookups few.
+        with contextlib.suppress(HTTPException):  # a key that is not ours
+            await _record_refusal((await _resolve_pk(request))["id"], "rate_limited")
+        raise HTTPException(
+            429, "too many call attempts from this address, try again later"
         )
     dep = await _resolve_pk(request)
     if not _dep_limiter.allow(str(dep["id"])):
