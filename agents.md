@@ -33,7 +33,9 @@ scripts/init.sh        generates every local secret ONCE: .env, livekit.yaml,
                        seaweedfs-s3.json, backend/.env.local. All four are
                        gitignored (the repo ships no working credentials) and
                        none are overwritten if present - values are read back
-                       out of .env so a partial state regenerates consistently.
+                       out of .env so a partial state regenerates consistently
+                       (a secret added in a later version is appended). It also
+                       prints ARYA_ADMIN_TOKEN, the builder login.
                        If one goes missing, docker creates a DIRECTORY at the
                        bind-mount path and that service dies with a config
                        error; re-run the script. livekit.yaml also owns the
@@ -104,6 +106,16 @@ backend/
                        endings and eval scores. Revoked deployments read as
                        "not published" everywhere; unpublish and agent-delete
                        both cascade a revoke to every saved engine.
+    admin_auth.py      the admin lock. Every `/api` route on the `api` router
+                       needs ARYA_ADMIN_TOKEN and there is no open mode: the
+                       app will not start without it. Scripts and engines send
+                       X-Arya-Admin-Token; the browser trades the token at
+                       /api/admin/login for an HttpOnly cookie signed with it
+                       (7 days, rotating the token ends it), and a write that
+                       carries only the cookie must also be same-origin. New
+                       routes go on `api`; `open_rt` is for the few a stranger
+                       may call, and test_admin_gate.py lists them by name.
+                       No /docs pages; the schema is /api/openapi.json.
     providers.py       provider dispatch → AgentSession. Cascaded only:
                        "openai" = openai STT → LLM → TTS (one key);
                        "groq"   = Groq Whisper STT + Groq GPT-OSS 120B LLM
@@ -292,7 +304,8 @@ frontend/src/
                        Owns PATHS, SCREEN_TITLES, NEEDS_CFG (screens that
                        cannot render without a config in flight) and the
                        sessionStorage persistence for cfg + publishFor.
-  api.js               fetch wrapper; ?api= overrides backend origin. Attaches
+  api.js               fetch wrapper, same-origin only (never make the backend
+                       address a URL parameter: it leaked the login). Attaches
                        err.status so callers can tell 404 from a dead backend.
   screens/ components/ Start is the scratch-vs-template chooser; IndustryPicker
                        + BusinessForm are the new-agent wizard; Options puts
@@ -843,8 +856,10 @@ grounding rules when RAG is on).
 
 ## Verifying changes
 
-- API smoke: `curl localhost:8000/api/health`, `/api/agents/templates`,
-  `POST /api/conversations` returns `{token, ws_url, room}`.
+- API smoke: `curl localhost:8000/api/health`; then with
+  `-H "X-Arya-Admin-Token: $ARYA_ADMIN_TOKEN"` (from `.env`),
+  `/api/agents/templates`, and `POST /api/conversations` returns
+  `{token, ws_url, room}`.
 - Worker: `docker compose logs -f agent-worker` - look for
   `agent '<name>' provider=…` per call, then turn metrics lines.
 - Frontend build: `cd frontend && npm run build` (docker build does this too).

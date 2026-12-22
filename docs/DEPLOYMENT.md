@@ -94,17 +94,16 @@ grep use_external_ip livekit.yaml     # confirm: use_external_ip: true
 # same host as the API, and Caddy routes the webhook path to the bridge.
 cat >> .env <<EOF
 ARYA_RUNTIME_ONLY=1
-ARYA_ADMIN_TOKEN=$(openssl rand -hex 24)
 PUBLIC_BASE_URL=https://$IP.sslip.io
 LIVEKIT_URL=wss://lk.$IP.sslip.io
 ARYA_WEBHOOK_BASE_URL=https://$IP.sslip.io
 EOF
 
 grep sslip .env               # confirm REAL addresses landed, not a literal IP placeholder
-grep ARYA_ADMIN_TOKEN .env    # COPY this value; the builder's push form needs it
+grep ARYA_ADMIN_TOKEN .env    # made by init.sh. COPY this value; the builder's push form needs it
 ```
 
-`docker-compose.yml` already passes all four variables through from `.env`; no compose edits are needed.
+`docker-compose.yml` already passes these variables through from `.env`; no compose edits are needed.
 
 ## 5. TLS with Caddy (the mic only works over HTTPS)
 
@@ -355,7 +354,7 @@ file (`.env` and `backend/data` were never affected at all).
 | Keys curl "worked" but keys still missing | The request never parsed: missing Content-Type header, or run from PowerShell. Re-run with `-i` from WSL/the VM and expect `{"saved":true}` |
 | Call connects but SILENT audio | The UDP firewall rule (step 2) is missing, or `use_external_ip` is still false. Tunnels (ngrok, cloudflared) can never carry the audio |
 | Mic blocked in the browser | The page is not HTTPS; check Caddy got its certificate: `sudo journalctl -u caddy | tail` |
-| Engine refuses to boot | `ARYA_RUNTIME_ONLY=1` without `ARYA_ADMIN_TOKEN`; set the token (this guard is deliberate) |
+| Engine refuses to boot | No `ARYA_ADMIN_TOKEN` in `.env`; run `./scripts/init.sh`, which adds one (this guard is deliberate) |
 | Demo page "site can't be reached" at 0.0.0.0:5500 | Browse `http://localhost:5500` instead; 0.0.0.0 is the server's listen-address |
 | Build fails with `no space left on device`, and `df -h` shows space free again afterwards | The four app images unpack together and briefly need more than was free. Build them one at a time: `COMPOSE_PARALLEL_LIMIT=1 docker compose build`, then `docker compose up -d`. Still failing: grow the boot disk in the console, then on the VM run `lsblk` to confirm the root device, `sudo growpart /dev/sda 1` and `sudo resize2fs /dev/sda1`. Never run `docker volume prune` or `docker system prune --volumes`: they delete the database, Qdrant and uploaded documents. |
 

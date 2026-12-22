@@ -8,7 +8,6 @@ Run from backend/:  uv run uvicorn api:app --app-dir src --port 8000
 
 import asyncio
 import datetime
-import hmac
 import io
 import json
 import logging
@@ -38,13 +37,14 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from livekit import api as lk_api
 from minio import Minio
 from pydantic import BaseModel, Field
 from starlette.middleware.base import BaseHTTPMiddleware
 
+import admin_auth
 import catalog
 import media
 import providers
@@ -140,12 +140,10 @@ async def session_reaper(pool):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if RUNTIME_ONLY and not _admin_token():
-        # An engine is public by definition; its admin surface (import,
-        # publish) must never boot unprotected.
-        raise RuntimeError(
-            "ARYA_RUNTIME_ONLY=1 requires ARYA_ADMIN_TOKEN to be set"
-        )
+    if not admin_auth.admin_token():
+        # The builder reads transcripts, changes prompts and holds provider
+        # keys; it must never boot unprotected, on an engine or a laptop.
+        raise RuntimeError(admin_auth.MISSING_TOKEN_MSG)
     pool = await db.get_pool(_dsn())
     # Catalogs (model lists, search registry, embedding profiles) are
     # DB-backed and editable at runtime; first boot writes the seeds.
@@ -168,13 +166,19 @@ async def lifespan(app: FastAPI):
         logger.info(f"  Arya is ready:  {base or 'http://localhost:8000'}")
         logger.info("  Open that in Chrome or Edge. The 0.0.0.0 address")
         logger.info("  uvicorn prints is the same server, not a link.")
+        logger.info("  It asks once for the admin token: ARYA_ADMIN_TOKEN in .env")
         logger.info(bar)
     yield
     worker.cancel()
     reaper.cancel()
 
 
-app = FastAPI(title="Arya API", lifespan=lifespan)
+# The generated docs pages list every route, so they are not served to the
+# public. The admin can still read the schema at /api/openapi.json.
+app = FastAPI(
+    title="Arya API", lifespan=lifespan,
+    docs_url=None, redoc_url=None, openapi_url=None,
+)
 
 cors_origins = ["http://localhost:5173", "http://localhost:8000"]
 cors_origins += [
@@ -188,42 +192,80 @@ app.add_middleware(
 )
 
 # ─── admin gate ──────────────────────────────────────────────────────────────
-# Two routers: `open_rt` for the endpoints anything may call (health), and
-# `api` for the builder/admin surface. When ARYA_ADMIN_TOKEN is set, every
-# `api` route requires it; when unset (local single-user use) the gate is a
-# no-op and behavior is byte-for-byte what it was before.
-
-
-def _admin_token() -> str:
-    # Read per-request, not at import — .env.local load order and tests
-    # must not freeze an empty value.
-    return os.environ.get("ARYA_ADMIN_TOKEN", "").strip()
+# Two routers: `open_rt` for the endpoints anything may call (health, sign
+# in), and `api` for the builder/admin surface, which always needs
+# ARYA_ADMIN_TOKEN: as a header, or as the cookie /admin/login sets. There
+# is no open mode; without a token the app refuses to start (lifespan).
 
 
 # Runtime ("engine-only") mode: no builder SPA, embed surface + public API
 # only — the deploy target agents get PUSHED to. See the mounts at the
-# bottom of this file and the boot guard in lifespan.
+# bottom of this file.
 RUNTIME_ONLY = os.environ.get("ARYA_RUNTIME_ONLY", "").lower() in (
     "1", "true", "yes",
 )
 
 
 async def require_admin(
+    request: Request,
     x_arya_admin_token: str | None = Header(None),
     authorization: str | None = Header(None),
 ) -> None:
-    token = _admin_token()
-    if not token:
-        return
+    if not admin_auth.admin_token():
+        raise HTTPException(503, admin_auth.MISSING_TOKEN_MSG)
     supplied = x_arya_admin_token or (
         authorization[7:] if (authorization or "").startswith("Bearer ") else ""
     )
-    if not supplied or not hmac.compare_digest(supplied, token):
+    if supplied:
+        if not admin_auth.token_matches(supplied):
+            raise HTTPException(401, "admin token required")
+        return
+    if not admin_auth.session_valid(request.cookies.get(admin_auth.COOKIE_NAME)):
         raise HTTPException(401, "admin token required")
+    if request.method not in ("GET", "HEAD") and not admin_auth.same_origin(
+        request.headers, [*cors_origins, _public_base(request).lower()]
+    ):
+        raise HTTPException(403, "request did not come from the builder page")
 
 
 open_rt = APIRouter(prefix="/api")
 api = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
+
+
+class AdminLoginReq(BaseModel):
+    token: str = Field(max_length=500)
+
+
+@open_rt.post("/admin/login")
+async def admin_login(req: AdminLoginReq, request: Request):
+    """Trade the admin token for an HttpOnly cookie, so the browser never
+    keeps the token where a script could read it."""
+    if not _login_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "too many attempts, wait a minute")
+    if not admin_auth.token_matches(req.token):
+        raise HTTPException(401, "that admin token is not right")
+    https = "https" in (
+        request.url.scheme, request.headers.get("x-forwarded-proto", "").lower()
+    )
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(
+        admin_auth.COOKIE_NAME, admin_auth.mint_session(),
+        max_age=admin_auth.SESSION_TTL_S, path="/api",
+        httponly=True, samesite="strict", secure=https,
+    )
+    return resp
+
+
+@open_rt.post("/admin/logout")
+async def admin_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(admin_auth.COOKIE_NAME, path="/api")
+    return resp
+
+
+@api.get("/openapi.json")
+async def openapi_schema():
+    return app.openapi()
 
 
 # ─── setup: provider keys ────────────────────────────────────────────────────
@@ -301,9 +343,8 @@ async def list_models():
 
 
 # ─── catalogs: runtime-editable model/provider registries ────────────────────
-# NOTE: unauthenticated today, like every other route on this single-user
-# tool. Gate it behind ARYA_ADMIN_TOKEN before exposing this API publicly —
-# a writable catalog can repoint models and endpoints for every agent.
+# Admin only, like everything on `api`: a writable catalog can repoint
+# models and endpoints for every agent.
 
 
 class CatalogPutReq(BaseModel):
@@ -397,9 +438,9 @@ async def local_check(req: LocalCheckReq):
 
 @open_rt.get("/health")
 async def health():
-    """Liveness + gate discovery: the SPA learns from `admin_required`
-    whether it must ask the owner for the admin token."""
-    return {"ok": True, "admin_required": bool(_admin_token())}
+    """Liveness only. The SPA learns that it must sign in from the first
+    401, so a passing stranger learns nothing here."""
+    return {"ok": True}
 
 
 # ─── agents: templates + the active agent ────────────────────────────────────
@@ -700,8 +741,11 @@ async def put_active(req: ActiveReq):
     if req.config is not None:
         cfg = req.config
     else:
-        base = config.load_template(req.template_id) if req.template_id else None
-        if base is None:
+        if req.template_id:
+            base = config.load_template(req.template_id)
+            if base is None:
+                raise HTTPException(404, "unknown template")
+        else:
             base = config.load_active()
         cfg = json.loads(json.dumps(base))  # deep copy
         config.deep_merge(cfg, req.overrides)
@@ -4487,6 +4531,7 @@ _dep_limiter = _SlidingLimiter(
 _ip_limiter = _SlidingLimiter(
     int(os.environ.get("PUBLIC_SESSION_RATE_PER_IP_PER_MIN", "5"))
 )
+_login_limiter = _SlidingLimiter(10)
 
 
 def _client_ip(request: Request) -> str:
@@ -4736,8 +4781,7 @@ if RUNTIME_ONLY:
     # widget assets, the loader, and the public API. The builder SPA is
     # not mounted at all, so a public engine exposes no builder to find.
     # Admin /api/* stays available to the token holder (that is how
-    # agents are pushed/imported onto an engine); the boot guard in
-    # lifespan refuses to start without ARYA_ADMIN_TOKEN.
+    # agents are pushed/imported onto an engine).
     @app.get("/arya-widget.js")
     async def loader_js():
         from fastapi.responses import FileResponse

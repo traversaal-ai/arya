@@ -96,16 +96,15 @@ grep use_external_ip livekit.yaml     # confirm: use_external_ip: true
 # Engine settings, appended to the .env that init.sh generated:
 cat >> .env <<EOF
 ARYA_RUNTIME_ONLY=1
-ARYA_ADMIN_TOKEN=$(openssl rand -hex 24)
 PUBLIC_BASE_URL=https://$IP.sslip.io
 LIVEKIT_URL=wss://lk.$IP.sslip.io
 EOF
 
 grep sslip .env               # confirm REAL addresses landed, not a literal IP placeholder
-grep ARYA_ADMIN_TOKEN .env    # COPY this value; the builder's push form needs it
+grep ARYA_ADMIN_TOKEN .env    # made by init.sh. COPY this value; the builder's push form needs it
 ```
 
-`docker-compose.yml` already passes all four variables through from `.env`; no compose edits are needed.
+`docker-compose.yml` already passes these variables through from `.env`; no compose edits are needed.
 
 ## 5. TLS with Caddy (the mic only works over HTTPS)
 
@@ -337,7 +336,7 @@ file (`.env` and `backend/data` were never affected at all).
 | Call connects but SILENT audio | The security group is missing the UDP 50000-50100 rule (step 2), or `use_external_ip` is still false. Tunnels (ngrok, cloudflared) can never carry the audio |
 | Everything 502s from Caddy | The api container is down: `docker compose ps`, then `docker compose up -d`; read `docker compose logs api --tail 50` if it keeps exiting |
 | Mic blocked in the browser | The page is not HTTPS; check Caddy got its certificate: `sudo journalctl -u caddy | tail` |
-| Engine refuses to boot | `ARYA_RUNTIME_ONLY=1` without `ARYA_ADMIN_TOKEN`; set the token (this guard is deliberate) |
+| Engine refuses to boot | No `ARYA_ADMIN_TOKEN` in `.env`; run `./scripts/init.sh`, which adds one (this guard is deliberate) |
 | Whole engine went dark after a stop/start | The auto-assigned public IP changed; follow the "IP changed" row in the table above, or attach an Elastic IP so it never happens again |
 | Browser Connect button cannot reach the instance | Port 22 is restricted to My IP, which blocks AWS's Instance Connect service. Use `ssh -i key.pem ubuntu@<ip>` from your terminal, or temporarily widen the SSH rule |
 | Local-model calls get sluggish after heavy sustained use | t3a is a burstable type; check the CPU credit balance in the instance's Monitoring tab. Occasional calls are fine on credits; for sustained production load pick a non-burstable type (m6a.large or bigger) |

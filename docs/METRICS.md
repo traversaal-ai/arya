@@ -111,7 +111,8 @@ Nothing to run. Make the calls, then read Insights.
 The dashboard JSON for one agent:
 
 ```bash
-curl -s "localhost:8000/api/insights/summary?agent_id=AGENT_ID&days=1" | python3 -m json.tool
+curl -s -H "X-Arya-Admin-Token: $ARYA_ADMIN_TOKEN" \
+  "localhost:8000/api/insights/summary?agent_id=AGENT_ID&days=1" | python3 -m json.tool
 ```
 
 Every configuration side by side, per stage and model, from the database:

@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 // paths would break), its own dist subtree so the builder build never
 // invalidates it. Build order matters: `build:app` wipes dist/ first.
 const forbidAdminApi = {
-  // Hard guard: src/api.js is the ADMIN client (agent CRUD, transcripts,
-  // ?api= override). One stray import would ship admin capability into
+  // Hard guard: src/api.js is the ADMIN client (agent CRUD,
+  // transcripts). One stray import would ship admin capability into
   // every customer's page — fail the build instead.
   name: "arya-forbid-admin-api",
   load(id) {

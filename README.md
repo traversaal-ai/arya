@@ -218,7 +218,10 @@ fails with a `bad interpreter` error.
 The repo ships no passwords or signing keys (it's public; anything
 committed here would be everyone's). This writes them for your machine
 into gitignored files (`.env`, `livekit.yaml`, `seaweedfs-s3.json`,
-`backend/.env.local`) and never overwrites existing ones. On Windows, run
+`backend/.env.local`) and never overwrites existing ones. The last thing it
+prints is your **admin token**: the app asks for it once, in the browser. It
+stays in `.env` as `ARYA_ADMIN_TOKEN` if you need it again. Updating from an
+older copy? Run the script once more; it only adds what is missing. On Windows, run
 it from the WSL/Git-Bash terminal you'll run Docker from.
 
 ### Step 3: Start everything
@@ -255,9 +258,11 @@ simply reports them as unavailable when they aren't running.
 ### Step 4: Open the app
 
 Go to **<http://localhost:8000>** in Chrome or Edge. Type that address
-yourself: the terminal prints `http://0.0.0.0:8000`, which is the server
+yourself (the terminal prints `http://0.0.0.0:8000`, which is the server
 saying "listening on every address" and is **not** something a browser can
-open. Same port, use `localhost`. You should see the Arya home page. (If the
+open; same port, use `localhost`). You should see the Arya home page. Paste
+the admin token from step 2 when it asks. The browser stays signed in for a
+week and never stores the token itself. (If the
 backend isn't up yet a warning note says so; give the build a minute and
 reload.)
 

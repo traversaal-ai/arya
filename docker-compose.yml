@@ -110,7 +110,7 @@ services:
       LIVEKIT_INTERNAL_URL: http://livekit:7880  # used by the API for server-to-server calls
       ARYA_AGENT_NAME: arya                      # explicit-dispatch name; must match agent-worker
       ARYA_RUNTIME_ONLY: ${ARYA_RUNTIME_ONLY:-}  # engine-only mode (see docs/DEPLOYMENT.md)
-      ARYA_ADMIN_TOKEN: ${ARYA_ADMIN_TOKEN:-}    # locks the admin API when set
+      ARYA_ADMIN_TOKEN: ${ARYA_ADMIN_TOKEN:?missing — run ./scripts/init.sh first}  # the builder login; the api will not start without it
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}      # generates share links/snippets
       ARYA_WEBHOOK_BASE_URL: ${ARYA_WEBHOOK_BASE_URL:-}  # public origin that reaches arya-whatsapp (tunnel or proxy)
       ARYA_VISITOR_SECRET: ${ARYA_VISITOR_SECRET:-}  # signs widget visitor tokens; empty = derived from the LiveKit secret

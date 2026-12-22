@@ -3,7 +3,7 @@ import {
   activateAgent,
   getHealth,
   getTemplate,
-  setAdminToken,
+  signIn,
   startConversation,
 } from "./api.js";
 import {
@@ -79,10 +79,11 @@ export default function App() {
   // Which agent Share & embed is showing + where Back returns to. Keyed by
   // id (not cfg) and persisted, so a refresh can't silently swap agents.
   const [publishFor, setPublishFor] = useState(loadPublishFor);
-  // Deployed builders are gated by ARYA_ADMIN_TOKEN; any 401 from api.js
-  // raises this. Locally (no token set server-side) it never fires.
+  // The builder is locked by ARYA_ADMIN_TOKEN; any 401 from api.js raises
+  // this until the browser has signed in.
   const [adminNeeded, setAdminNeeded] = useState(false);
   const [adminInput, setAdminInput] = useState("");
+  const [adminErr, setAdminErr] = useState("");
 
   const mainRef = useRef(null);
   const mountedRef = useRef(false);
@@ -524,13 +525,15 @@ export default function App() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!adminInput.trim()) return;
-                setAdminToken(adminInput);
-                // Reload so every screen refetches with the header attached.
-                location.reload();
+                // Reload so every screen refetches, now signed in.
+                signIn(adminInput)
+                  .then(() => location.reload())
+                  .catch((err) => setAdminErr(err.message));
               }}
             >
               <b>This builder is protected.</b> Enter the admin token
-              (ARYA_ADMIN_TOKEN) to continue.
+              to continue. It is the ARYA_ADMIN_TOKEN line in the .env file
+              that scripts/init.sh created.
               <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                 <input
                   className="input"
@@ -544,6 +547,7 @@ export default function App() {
                   Unlock
                 </button>
               </div>
+              {adminErr && <div role="alert" style={{ marginTop: 8 }}>{adminErr}</div>}
             </form>
           )}
           {actionErr && (
