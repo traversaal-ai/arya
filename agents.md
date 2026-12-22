@@ -279,9 +279,13 @@ backend/
                        server. asyncio_mode=auto. The postgres-connector
                        tests (SQL guard, packing, plus a live round trip
                        through mcp_server proving Postgres itself refuses a
-                       write) use ARYA_TEST_DSN or DATABASE_URL and SKIP
-                       when no database answers - `docker compose up -d
-                       postgres` before judging a green run.
+                       write) use ARYA_TEST_DSN and the demo-shop tests use
+                       ARYA_TEST_SHOP_DSN. Both SKIP when unset, and nothing
+                       falls back to DATABASE_URL or ARYA_SHOP_DSN: tests
+                       write rows. conftest.py sets placeholder settings, so
+                       a clean copy runs with no .env.local.
+                       .github/workflows/tests.yml runs everything, with a
+                       database, plus the frontend tests and build.
 frontend/src/
   App.jsx              owns every screen + the cross-screen state (cfg,
                        publishFor, nav stack). Build flow: home → start →
