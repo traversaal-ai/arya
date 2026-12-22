@@ -215,7 +215,9 @@ export default function App() {
       mountedRef.current = true; // don't steal focus on first paint
       return;
     }
-    mainRef.current?.focus();
+    // Focus alone scrolled the new screen's title under the sticky top bar.
+    mainRef.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
   }, [screen]);
 
   async function pickTemplate(id) {
