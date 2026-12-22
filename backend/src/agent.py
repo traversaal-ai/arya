@@ -642,6 +642,12 @@ class Assistant(Agent):
                         logger.info("STT echoed its vocabulary hint; dropped")
                         continue
                     alt.text = cleaned
+            if (isinstance(ev, lk_stt.SpeechEvent) and ev.alternatives
+                    and ev.type == lk_stt.SpeechEventType.FINAL_TRANSCRIPT
+                    and providers.is_backchannel(
+                        ev.alternatives[0].text or "", self.session)):
+                logger.info("one word over a busy agent; not an interruption")
+                continue
             yield ev
 
     async def transcription_node(self, text, model_settings):
@@ -849,6 +855,10 @@ def _prewarm(proc) -> None:
         AsyncOpenAI(api_key="prewarm", base_url="http://127.0.0.1:9")
     except Exception as e:
         logger.debug(f"prewarm client skipped: {e}")
+    try:
+        providers.vad()
+    except Exception as e:
+        logger.debug(f"prewarm voice activity model skipped: {e}")
 
 
 server = AgentServer(
@@ -2238,7 +2248,7 @@ async def my_agent(ctx: JobContext):
             )
             ectx.add_message(role="user", content=body)
             model_name = str(getattr(llm_, "model", "") or "")
-            extra = {} if "gpt-5" in model_name else {"temperature": 0.0}
+            extra = providers.judge_kwargs(model_name)
             resp = await llm_.chat(
                 chat_ctx=ectx,
                 tools=[tool],

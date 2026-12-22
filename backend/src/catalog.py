@@ -24,6 +24,7 @@ providers.build_session(), so pretending it's data would lie. It lives
 here only so config.validate() and providers.py share one definition.
 """
 
+import datetime
 import json
 import logging
 import time
@@ -43,6 +44,56 @@ _OPENAI_VOICES_BASIC = [
     "alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer",
 ]
 
+# OpenAI models with an announced end: id -> (last day, replacement). From
+# https://developers.openai.com/api/docs/deprecations, read 22 Dec 2026.
+# Code, not a catalog row, because the installs that need it are exactly the
+# ones whose stored rows and saved agents still name the old model. An
+# operator's choice is honoured until the day; from then on openai_model()
+# answers with the replacement, since the alternative is a call that fails.
+# None = nothing this pipeline can switch to by itself: OpenAI's own
+# replacement for its speech models is a Realtime model, which /audio/speech
+# does not serve. config.validate() says so once the day has come.
+_RETIRED_LLM = "gpt-5.6-luna"
+OPENAI_RETIRES: dict[str, tuple[datetime.date, str | None]] = {
+    "gpt-5-mini": (datetime.date(2026, 12, 11), _RETIRED_LLM),
+    "gpt-5-nano": (datetime.date(2026, 12, 11), _RETIRED_LLM),
+    "gpt-4.1": (datetime.date(2027, 1, 14), _RETIRED_LLM),
+    "gpt-4.1-mini": (datetime.date(2027, 1, 14), _RETIRED_LLM),
+    "gpt-4o": (datetime.date(2027, 1, 14), _RETIRED_LLM),
+    "gpt-4o-mini": (datetime.date(2027, 1, 14), _RETIRED_LLM),
+    "gpt-4o-mini-tts": (datetime.date(2027, 1, 6), None),
+    "tts-1": (datetime.date(2027, 1, 6), None),
+    "tts-1-hd": (datetime.date(2027, 1, 6), None),
+    "gpt-4o-mini-transcribe": (datetime.date(2027, 2, 26), None),
+    "gpt-4o-transcribe": (datetime.date(2027, 2, 26), None),
+    "whisper-1": (datetime.date(2027, 2, 26), None),
+}
+
+
+def openai_retired(model: str, today: datetime.date | None = None) -> bool:
+    ends = OPENAI_RETIRES.get(model)
+    return bool(ends and (today or datetime.date.today()) >= ends[0])
+
+
+def openai_model(model: str, today: datetime.date | None = None) -> str:
+    """The model to actually call: `model`, or its replacement once OpenAI
+    has switched it off (unchanged when there is none)."""
+    if openai_retired(model, today):
+        return OPENAI_RETIRES[model][1] or model
+    return model
+
+
+def openai_llm_entry(model: str) -> dict | None:
+    """The per-model flags for an OpenAI language model. A stored catalog
+    written before a model existed does not list it, and calling a
+    reasoning model without its flags is a 400, so the seed answers next."""
+    for source in (get("openai_models"), SEEDS["openai_models"]):
+        for m in source.get("llm", []):
+            if m.get("id") == model:
+                return m
+    return None
+
+
 SEEDS: dict[str, object] = {
     # Curated OpenAI dropdowns. `id` is sent to the plugin verbatim;
     # `label`/`hint` are UI-only. Per-model flags: `temperature: false`
@@ -53,12 +104,13 @@ SEEDS: dict[str, object] = {
     "openai_models": {
         "stt": [
             {"id": "gpt-4o-mini-transcribe", "label": "4o-mini transcribe",
-             "hint": "cheapest"},
+             "hint": "cheapest · OpenAI ends it 26 Feb 2027"},
             {"id": "gpt-transcribe", "label": "GPT transcribe",
              "hint": "newest, best accuracy"},
             {"id": "gpt-4o-transcribe", "label": "4o transcribe",
-             "hint": "mid tier"},
-            {"id": "whisper-1", "label": "Whisper", "hint": "legacy"},
+             "hint": "mid tier · OpenAI ends it 26 Feb 2027"},
+            {"id": "whisper-1", "label": "Whisper",
+             "hint": "legacy · OpenAI ends it 26 Feb 2027"},
         ],
         # `verbosity: "low"` = the GPT-5-family API knob for terse output
         # (passed through by providers.py when the plugin supports it) —
@@ -72,38 +124,38 @@ SEEDS: dict[str, object] = {
         # politely (config.vision_capable). Absent means no vision.
         "llm": [
             {"id": "gpt-5.6-luna", "label": "GPT-5.6 Luna",
-             "hint": "newest generation",
+             "hint": "default · low cost",
              "reasoning_effort": "none", "temperature": False,
              "verbosity": "low", "vision": True},
             {"id": "gpt-5.6-terra", "label": "GPT-5.6 Terra",
              "hint": "current, balanced",
              "reasoning_effort": "none", "temperature": False,
              "verbosity": "low", "vision": True},
-            {"id": "gpt-5-mini", "label": "GPT-5 mini",
-             "hint": "fast, low cost", "temperature": False,
-             "verbosity": "low", "vision": True},
-            {"id": "gpt-5-nano", "label": "GPT-5 nano",
-             "hint": "cheapest", "temperature": False,
-             "verbosity": "low", "vision": True},
+            # Chat Completions runs tools on this one only with reasoning
+            # off. No verbosity: its page does not list the parameter.
+            {"id": "gpt-6-luna", "label": "GPT-6 Luna",
+             "hint": "newest, cheapest",
+             "reasoning_effort": "none", "temperature": False,
+             "vision": True},
             {"id": "gpt-4.1-mini", "label": "GPT-4.1 mini",
-             "hint": "legacy, proven-fast", "temperature": True,
+             "hint": "OpenAI ends it 14 Jan 2027", "temperature": True,
              "vision": True},
             {"id": "gpt-4o-mini", "label": "GPT-4o mini",
-             "hint": "default · lowest cost", "temperature": True,
+             "hint": "OpenAI ends it 14 Jan 2027", "temperature": True,
              "vision": True},
         ],
         "tts": [
             {"id": "gpt-4o-mini-tts", "label": "4o-mini TTS",
-             "hint": "13 voices, steerable", "voices": _OPENAI_VOICES_FULL},
+             "hint": "13 voices · OpenAI ends it 6 Jan 2027", "voices": _OPENAI_VOICES_FULL},
             {"id": "tts-1", "label": "TTS-1",
-             "hint": "9 voices, fastest", "voices": _OPENAI_VOICES_BASIC},
+             "hint": "9 voices · OpenAI ends it 6 Jan 2027", "voices": _OPENAI_VOICES_BASIC},
             {"id": "tts-1-hd", "label": "TTS-1 HD",
-             "hint": "9 voices, best audio", "voices": _OPENAI_VOICES_BASIC},
+             "hint": "9 voices · OpenAI ends it 6 Jan 2027", "voices": _OPENAI_VOICES_BASIC},
         ],
     },
     "openai_defaults": {
         "stt_model": "gpt-4o-mini-transcribe",
-        "llm_model": "gpt-4o-mini",
+        "llm_model": "gpt-5.6-luna",
         "tts_model": "gpt-4o-mini-tts",
         "voice": "alloy",
     },
@@ -1157,7 +1209,8 @@ async def refresh(pool, *, force: bool = False) -> None:
         return
     for row in rows:
         try:
-            data = _with_seed_defaults(row["name"], json.loads(row["data"]))
+            data = _without_retired(row["name"], _with_seed_defaults(
+                row["name"], json.loads(row["data"])))
             _validate(row["name"], data)
             _cache[row["name"]] = data
         except (json.JSONDecodeError, ValueError) as e:
@@ -1199,6 +1252,27 @@ def _with_seed_defaults(name: str, data):
             if isinstance(e, dict) and e.get("id") in by_id else e
             for e in data
         ]
+    return data
+
+
+def _without_retired(name: str, data, today: datetime.date | None = None):
+    """Stored OpenAI rows with switched-off language models taken out, so
+    the Options screen cannot offer one and the default still works. The
+    row in the database is left as the operator wrote it."""
+    if not isinstance(data, dict):
+        return data
+    if name == "openai_defaults" and isinstance(data.get("llm_model"), str):
+        return {**data, "llm_model": openai_model(data["llm_model"], today)}
+    if name == "openai_models" and isinstance(data.get("llm"), list):
+        gone = [m for m in data["llm"]
+                if isinstance(m, dict) and openai_retired(m.get("id", ""), today)]
+        if gone:
+            kept = [m for m in data["llm"] if m not in gone]
+            if not any(isinstance(m, dict) and m.get("id") == _RETIRED_LLM
+                       for m in kept):
+                kept.insert(0, next(m for m in SEEDS["openai_models"]["llm"]
+                                    if m["id"] == _RETIRED_LLM))
+            return {**data, "llm": kept}
     return data
 
 

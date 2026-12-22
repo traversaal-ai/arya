@@ -219,6 +219,9 @@ services:
       SPEACHES_URL: http://localhost:8010
       OPENAI_STT_REALTIME: ${OPENAI_STT_REALTIME:-1}  # 0 = batch transcription on the openai provider (see providers.py)
       ARYA_MCP_URL: http://localhost:8020       # host networking: the sidecar's published loopback port
+      LOCAL_STT_TIMEOUT_S: ${LOCAL_STT_TIMEOUT_S:-}  # empty = the defaults in providers.py
+      LOCAL_LLM_TIMEOUT_S: ${LOCAL_LLM_TIMEOUT_S:-}
+      LOCAL_TTS_TIMEOUT_S: ${LOCAL_TTS_TIMEOUT_S:-}
     volumes:
       - ./backend/data:/app/backend/data
     depends_on:

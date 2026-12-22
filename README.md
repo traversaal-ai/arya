@@ -364,7 +364,7 @@ Google key.
 | | OpenAI (default) | Groq (open models) | Open source (local) |
 |---|---|---|---|
 | Ears (STT) | selectable, default `gpt-4o-mini-transcribe`, **streaming** (transcribes while you speak) | Whisper large-v3-turbo (batch) | faster-whisper `base` (local, via Speaches, batch) |
-| Brain (LLM) | selectable, default `gpt-4o-mini` | **GPT-OSS 120B** | Qwen3.5 2B via **Ollama** (Apache-2.0), or your own **vLLM** server |
+| Brain (LLM) | selectable, default `gpt-5.6-luna` | **GPT-OSS 120B** | Qwen3.5 2B via **Ollama** (Apache-2.0), or your own **vLLM** server |
 | Voice (TTS) | selectable, default `gpt-4o-mini-tts` | Orpheus | Kokoro-82M (local, via Speaches) |
 | Needs | OpenAI key (paid) | Groq key (**free tier**) | nothing; key-less & private |
 | Feel | best quality | fast + smart, free | slowest; needs ~8 GB RAM |

@@ -439,6 +439,7 @@ def vision_capable(cfg: dict) -> bool:
         model = (cfg.get("llm", {}) or {}).get("model") or catalog.get(
             "openai_defaults"
         )["llm_model"]
+        model = catalog.openai_model(model)
         for source in (catalog.get("openai_models"),
                        catalog.SEEDS["openai_models"]):
             entry = next(
@@ -537,6 +538,18 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
         )
     elif provider == "openai" and not keys.get("openai"):
         problems.append("OpenAI API key is missing — add it in Setup.")
+    elif provider == "openai":
+        # Language models are switched to their replacement by themselves
+        # (catalog.openai_model); speech has none to switch to.
+        d = catalog.get("openai_defaults")
+        for stage, key, what in (("tts", "tts_model", "voice"),
+                                 ("stt", "stt_model", "speech to text")):
+            model = (cfg.get(stage) or {}).get("model") or d[key]
+            if catalog.openai_retired(model):
+                problems.append(
+                    f"OpenAI has switched off the {what} model '{model}'."
+                    " Pick another model or provider in Options."
+                )
     elif provider == "groq" and not keys.get("groq"):
         problems.append("Groq API key is missing — add it in Setup.")
     elif provider == "gemini" and not keys.get("gemini"):

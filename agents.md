@@ -340,7 +340,7 @@ read by the worker at the start of every job. Shape (see any template):
             "realtime": true },                     // openai only: streaming STT over the realtime
                                                     // transcription websocket (default on; env
                                                     // OPENAI_STT_REALTIME=0 is the global kill switch)
-  "llm":  { "model": "gpt-4o-mini", "temperature": 0.4,     // temperature/reasoning_effort
+  "llm":  { "model": "gpt-5.6-luna", "temperature": 0.4,     // temperature/reasoning_effort
             "max_response_tokens": 150 },                   // sent per-model (openai_models catalog).
                                                             // max_response_tokens: output cap, a runaway
                                                             // guard on every provider (default 150, 0=off;
@@ -663,6 +663,23 @@ per-model flags exist for a reason, set them deliberately:
   in the new list, so don't assume every voice works with every TTS model.
 `config.validate()` deliberately does not reject unknown model ids -
 curation is a UI affordance, not a backend restriction.
+
+Models OpenAI has given an end date live in `catalog.OPENAI_RETIRES`. A
+language model listed there keeps working until its day and is then swapped
+for its replacement at call time (`catalog.openai_model`), also for saved
+agents and stored catalog rows that still name it. Speech models have no
+drop-in replacement, so after their day `config.validate()` reports them as
+a problem: the three OpenAI voices end on 6 Jan 2027 and the three
+`*-transcribe`/Whisper models on 26 Feb 2027.
+
+**Tune how long a caller waits, and when they may cut in** - both are in
+`providers.py`. Local stages give up after 20, 30 and 20 seconds
+(`LOCAL_STT/LLM/TTS_TIMEOUT_S`, passed through compose; 5, 10 and 5 suit a
+GPU); hosted ones after two attempts of 10 s. Interruption follows the
+speech to text (`_interruption`): two words where it streams, half a second
+of sound where it is batch (Groq, local, OpenAI with `realtime: false`),
+because batch has no words until the caller has finished. A lone word over a
+busy agent is dropped on both, by the SDK or by `Assistant.stt_node`.
 
 **Change RAG behavior** - retrieval knobs are all in the config's `rag`
 group; excerpts are injected per turn in `Assistant.on_user_turn_completed`
