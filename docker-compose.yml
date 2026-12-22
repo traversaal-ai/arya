@@ -121,6 +121,7 @@ services:
       QDRANT_URL: http://qdrant:6333
       OLLAMA_URL: http://ollama:11434
       EMBEDDINGS_URL: http://ollama:11434       # RAG embeddings stay on the bundled Ollama even if OLLAMA_URL is repointed
+      SPEACHES_URL: http://speaches:8000        # local voices: previews, and the "is it running" check
       ARYA_MCP_URL: http://arya-mcp:8020        # Arya's own MCP servers (sidecar connectors)
       S3_ENDPOINT: seaweedfs:8333
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?missing — run ./scripts/init.sh first}
@@ -204,6 +205,9 @@ services:
     build: .
     command: ["uv", "run", "python", "src/agent.py", "start"]
     network_mode: host
+    # Scoring runs after a call ends, for up to 75 s (90 s with the worker's
+    # own limit). Docker's default 10 s would kill it on every restart.
+    stop_grace_period: 100s
     environment:
       LIVEKIT_URL: ws://localhost:7880
       ARYA_AGENT_NAME: arya                      # must match the api service

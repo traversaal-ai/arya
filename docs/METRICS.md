@@ -54,7 +54,7 @@ How to read the stage bar: the four segments are drawn in proportion to their p5
 |---|---|---|---|
 | Calls, average length, turns per call | Volume and shape of traffic in the window | `conversations` and `messages` | Insights cards |
 | Interrupted | Share of voice calls (only those recorded after the flag was introduced; older calls are left out, not counted as zero) where the caller cut the agent off mid-reply, and the total count. Some is normal; a high share means replies run too long; near zero next to many "ended after silence" calls means callers never get a word in | `interrupted` flag the SDK sets on the agent's message | Insights "Interrupted" card; "cut off" mark under the reply; count in the transcript stats line |
-| How calls end | Caller ended, ended after silence (3-minute inactivity watchdog), hit the time limit, connection lost, unknown | `ended_reason` stamped by the API, the worker's watchdog, and the LiveKit disconnect reason | Insights "How calls end"; transcript header |
+| How calls end | Caller ended, ended after silence (3-minute inactivity watchdog), hit the time limit, connection lost, ended by an error (a model kept failing, or the call could not be set up), unknown | `ended_reason` stamped by the API, the worker's watchdog, and the LiveKit disconnect reason | Insights "How calls end"; transcript header |
 | Turned away | Visitors refused by the simultaneous-calls cap, the daily cap, or the rate limiter | `session_refusals`, aggregated per minute | Insights "Turned away"; "Refused today" on Share and embed |
 | Text sessions | Typed chats in the window, excluded from every speed number | No answer carries voice timings | Insights, under Response speed; transcript stats line |
 

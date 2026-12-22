@@ -22,7 +22,7 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from typing import Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 import openai
@@ -114,6 +114,78 @@ async def _validate_full(cfg: dict) -> list[str]:
     return config.validate(
         cfg, config.load_keys(), connections=await _connections_snapshot()
     )
+
+
+OFFLINE_CHECK_TIMEOUT_S = 3.0
+START_OLLAMA = "docker compose up -d ollama ollama-init"
+START_SPEACHES = "docker compose up -d speaches speaches-init"
+
+
+async def _is_offline(url: str) -> bool:
+    """True only when nothing answers at that address. A busy server that
+    is slow to reply, or one that replies with an error, is running."""
+    try:
+        async with httpx.AsyncClient(timeout=OFFLINE_CHECK_TIMEOUT_S) as client:
+            await client.get(f"{url}/models")
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return True
+    except Exception as e:
+        logger.debug(f"offline check inconclusive ({url}): {e}")
+    return False
+
+
+async def _offline_problems(cfg: dict) -> list[str]:
+    """Services this agent needs that are not running: its local models,
+    and the local embeddings its document search uses."""
+    needs: dict[str, list[str]] = {}  # url -> [what it does, what to start]
+
+    def need(url: str, what: str, start: str = "") -> None:
+        # An address on the owner's own machine means something else inside
+        # the API's container than to the worker, which is the one that
+        # calls it, so it cannot be judged from here.
+        if not start and urlsplit(url).hostname in (
+                "localhost", "127.0.0.1", "::1"):
+            return
+        entry = needs.setdefault(url, ["", start])
+        entry[0] += (" and " if entry[0] else "") + what
+
+    if cfg.get("provider") == "local":
+        lcl = cfg.get("local") or {}
+        backend = lcl.get("backend", "ollama")
+        own = lcl.get(backend) or {}
+        for key, what in (("llm_url", "the language model"),
+                          ("stt_url", "speech to text"), ("tts_url", "the voice")):
+            url = config._normalize_base_url(own.get(key))
+            if key != "llm_url" and backend != "vllm":
+                url = ""  # Ollama has no speech; Speaches does both
+            if url:
+                need(url, what)
+            elif key != "llm_url":
+                need(config.speaches_url() + "/v1", what, START_SPEACHES)
+            elif backend != "vllm":
+                need(config.ollama_url() + "/v1", what, START_OLLAMA)
+    if (cfg.get("rag") or {}).get("enabled"):
+        prof = config.embedding_profile(cfg, {})
+        if prof["base_url"] == config.embeddings_url() + "/v1":
+            need(prof["base_url"], "document search", START_OLLAMA)
+
+    offline = await asyncio.gather(*(_is_offline(url) for url in needs))
+    problems = []
+    for (url, (what, start)), down in zip(needs.items(), offline, strict=True):
+        if down:
+            problems.append(
+                f"The local service for {what} is not running. Start it with: {start}"
+                if start else f"Nothing answers at {url}, which runs {what}."
+            )
+    return problems
+
+
+async def _owner_problems(cfg: dict) -> list[str]:
+    """Everything to show the owner before a call. The public session route
+    uses _validate_full alone: a visitor's call must not wait for these."""
+    problems, offline = await asyncio.gather(
+        _validate_full(cfg), _offline_problems(cfg))
+    return problems + offline
 
 
 async def session_reaper(pool):
@@ -260,7 +332,7 @@ async def setup_status():
     return {
         "keys": config.key_status(),
         "masked": config.masked_keys(),
-        "problems": await _validate_full(cfg),
+        "problems": await _owner_problems(cfg),
         "limits": {
             "max_upload_mb": MAX_UPLOAD_MB,
             "max_docs_per_agent": MAX_DOCS_PER_AGENT,
@@ -722,7 +794,7 @@ async def put_active(req: ActiveReq):
     await _prune_attachments(cfg)
     config.save_active(cfg)
     config.save_agent(cfg)  # keep the per-agent copy so it shows on Home
-    problems = await _validate_full(cfg)
+    problems = await _owner_problems(cfg)
     return {"saved": True, "problems": problems, "config": cfg}
 
 
@@ -877,7 +949,7 @@ async def publish_agent(agent_id: str, request: Request):
     cfg = config.load_saved_agent(agent_id)
     if cfg is None:
         raise HTTPException(404, "unknown agent")
-    problems = await _validate_full(cfg)
+    problems = await _owner_problems(cfg)
     if problems:
         raise HTTPException(400, "fix before publishing: " + " ".join(problems))
     pool = await db.get_pool(_dsn())
@@ -3073,7 +3145,12 @@ async def start_conversation(req: ConversationReq | None = None):
         if agent_cfg is None:
             raise HTTPException(404, f"unknown agent '{req.agent_id}'")
     if agent_cfg is None:
-        agent_cfg = config.load_active()
+        agent_cfg = config.active_agent()
+        if agent_cfg is None:
+            raise HTTPException(409, "No agent is active yet. Choose one and save it first.")
+    problems = config.start_problems(agent_cfg, config.load_keys())
+    if problems:
+        raise HTTPException(409, " ".join(problems))
     return await _start_session(agent_cfg=agent_cfg, user_id=user_id)
 
 
@@ -3695,7 +3772,10 @@ async def insights_summary(
         {"id": c["id"], "started_at": c["started_at"],
          "score": c["evals"]["score"]}
         for c in reversed(convs)
-        if c["evals"] and isinstance(c["evals"].get("score"), (int, float))
+        # A partial score covers only the checks that ran, so it is left out
+        # here as it is in the averages (evalScore in ConvDetail.jsx).
+        if c["evals"] and not c["evals"].get("partial")
+        and isinstance(c["evals"].get("score"), (int, float))
     ][-20:]
 
     injected = rag["injected"] if rag else 0
@@ -4316,14 +4396,26 @@ async def process_doc(pool, row):
         if await _doc_gone(pool, row["id"]):
             logger.info(f"doc {row['id']} deleted mid-ingestion — aborting")
             return
-        vectors.extend(
-            await rag.embed_texts(
-                chunks[i : i + batch_size],
-                base_url=prof["base_url"],
-                api_key=prof["api_key"],
-                model=prof["model"],
+        try:
+            vectors.extend(
+                await rag.embed_texts(
+                    chunks[i : i + batch_size],
+                    base_url=prof["base_url"],
+                    api_key=prof["api_key"],
+                    model=prof["model"],
+                )
             )
-        )
+        except openai.APIConnectionError as e:
+            # The library's own text is only "Connection error."
+            local = prof["base_url"] == config.embeddings_url() + "/v1"
+            raise RuntimeError(
+                "The local service that reads documents is not running. Start"
+                f" it with: {START_OLLAMA}. Or choose OpenAI under Embeddings"
+                " in Options. Then upload the document again."
+                if local else
+                f"Could not reach {prof['base_url']} to process the document."
+                " Check the internet connection, then upload it again."
+            ) from e
         pct = 80 + int(19 * min(i + batch_size, len(chunks)) / len(chunks))
         await pool.execute(
             "UPDATE knowledge_base SET progress=$2, updated_at=now()"
@@ -4403,17 +4495,7 @@ async def _resolve_pk(request: Request):
         is_self = (
             origin.split("://", 1)[-1] == own_host
             or origin == os.environ.get("PUBLIC_BASE_URL", "").rstrip("/").lower()
-        except openai.APIConnectionError as e:
-            # The library's own text is only "Connection error."
-            local = prof["base_url"] == config.embeddings_url() + "/v1"
-            raise RuntimeError(
-                "The local service that reads documents is not running. Start"
-                f" it with: {START_OLLAMA}. Or choose OpenAI under Embeddings"
-                " in Options. Then upload the document again."
-                if local else
-                f"Could not reach {prof['base_url']} to process the document."
-                " Check the internet connection, then upload it again."
-            ) from e
+        )
         if not is_self and origin not in [o.rstrip("/").lower() for o in origins]:
             raise HTTPException(403, "origin not allowed for this key")
     return row
