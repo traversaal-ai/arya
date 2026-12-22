@@ -1,22 +1,20 @@
 # Widget demo page
 
 A standalone static page (`index.html`) for testing the embed widget
-outside the builder, exactly the way a real customer would paste it into
-their site. It is styled after the Arya theme and its whole job is
-to host the bubble.
+outside the builder, the way a real customer would paste it into their
+site. It uses the app's own colours and font (Geist, in `fonts/`, SIL Open
+Font License) and loads nothing from other websites.
 
-The embedded agent key defaults to the one baked into the page. Override
-it (or the engine, or the widget color) with query params:
-`?key=pk_YOUR_KEY&engine=https://YOUR-ENGINE&accent=%235a63d6`.
-Opened with an empty `?key=`, the page shows a corner note explaining
-where to get one instead of loading the widget.
+The page has no agent of its own. Give it one in the address:
+`?key=pk_YOUR_KEY`, and optionally a button colour, `&accent=%23708090`.
+Without a key it shows a note explaining where to get one.
 
 ## Test against the local stack
 
 1. Have the stack running: `docker compose up -d` (the widget loader is
    served by the api container at `http://localhost:8000/arya-widget.js`).
-2. In the builder, open your agent's **Preview -> Share & embed** screen
-   and publish it. Copy the `pk_...` key from the snippet.
+2. In the builder, open your agent's Preview, press **Publish & deploy**,
+   then **Publish this agent**. Copy the **Public key**.
 3. Serve this folder on any port:
 
    ```bash
@@ -33,11 +31,10 @@ The bubble appears bottom-right. Click it and talk.
 
 ## Test against a deployed engine
 
-Point the page at the engine instead of the local stack:
-
-```
-http://localhost:5500/?key=pk_YOUR_KEY&engine=https://YOUR-ENGINE-HOST
-```
+Change `ENGINE` in the script at the end of `index.html` to the engine's
+address, then open the page with a key published on that engine. The address
+is not a query parameter on purpose: a link to this page must not be able to
+load a script from anywhere.
 
 See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) for deploying an engine.
 
@@ -50,8 +47,9 @@ See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) for deploying an engine.
 - **Microphone**: browsers only grant the mic on secure contexts.
   `http://localhost` counts; opening the file directly (`file:///...`)
   does not. Always go through a server.
-- **Engine down**: the widget hides itself when the loader script or the
-  key cannot be resolved. Check that the engine URL is reachable and the
-  key has not been rotated or revoked.
+- **Engine down**: the page says "Arya is not answering" when the script
+  cannot be loaded. Check that `ENGINE` is right and the stack is running.
+- **The panel opens with a message**: it names the reason, for example an
+  assistant that was removed or a website that is not allowed.
 - Use `http://localhost:5500`, not `http://0.0.0.0:5500` (0.0.0.0 is a
   listen address, not a browsable one).
