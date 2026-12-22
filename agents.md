@@ -475,7 +475,10 @@ The same file holds `google_oauth_client_id` / `google_oauth_client_secret`
 sign-in grants) live in the Postgres `connections` table. All of it
 (keys.json, engines.json, `connections.secret`, `channels.secret`) is
 encrypted with `ARYA_SECRET_KEY` by `secretbox.py`: read and write those only
-through that module, and never filter on `secret` in SQL. Older plaintext
+through that module, and never filter on `secret` in SQL. A list or a call
+reads the column with `column_or_none`, so one unreadable row shows as signed
+out instead of failing the request; whoever saves then leaves the column alone
+unless new credentials came in. Older plaintext
 values still open and are sealed at api startup. `GET /api/agents/{id}/export` strips `connectors` from the
 zip. Keep it that way: configs are shareable, keys are not.
 

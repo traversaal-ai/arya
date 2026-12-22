@@ -147,3 +147,72 @@ async def test_old_rows_are_sealed_at_startup(key):
     assert await secretbox.seal_table(pool, "connections") == 1
     _sql, args = pool.writes[0]
     assert "plain" not in args[1] and secretbox.from_column(args[1]) == {"token": "plain"}
+
+
+# ── channels ─────────────────────────────────────────────────────────────
+
+
+class ChannelPool:
+    def __init__(self, secret):
+        self.row = {"id": "ch1", "deployment_id": "d1", "agent_id": None, "type": "whatsapp",
+                    "status": "active", "config": '{"phone_number_id": "1"}', "secret": secret,
+                    "created_at": None, "updated_at": None, "last_event_at": None}
+
+    async def fetchrow(self, *_a):
+        return self.row
+
+    async def fetch(self, *_a):
+        return [self.row]
+
+    async def execute(self, sql, _id, status, cfg, secret):
+        assert "COALESCE($4::jsonb, secret)" in sql
+        self.row |= {"status": status, "config": cfg, "secret": secret or self.row["secret"]}
+
+
+@pytest.fixture
+def lost(key, monkeypatch):
+    """A channel saved with another key than the one in use."""
+    pool = ChannelPool(secretbox.to_column({"access_token": "old", "app_secret": "s"}))
+    monkeypatch.setenv("ARYA_SECRET_KEY", "k2")
+
+    async def get_pool(_dsn):
+        return pool
+
+    monkeypatch.setattr(api, "_dsn", lambda: "x")
+    monkeypatch.setattr(api.db, "get_pool", get_pool)
+    monkeypatch.setattr(api, "_webhook_url", lambda _r: "u")
+    return pool
+
+
+async def test_a_channel_that_cannot_be_read_is_signed_out_not_an_error(lost):
+    listed = (await api.list_channels("a1", None))["channels"]
+    assert listed[0]["signed_out"] is True and not listed[0]["verify_token"]
+    with pytest.raises(HTTPException) as e:
+        api._channel_client(lost.row)
+    assert e.value.status_code == 409 and "ARYA_SECRET_KEY" in e.value.detail
+
+
+async def test_saving_a_signed_out_channel_keeps_what_the_old_key_can_open(lost, monkeypatch):
+    before = lost.row["secret"]
+    out = await api.patch_channel("ch1", api.ChannelPatch(idle_minutes=20), None)
+    assert out["idle_minutes"] == 20 and lost.row["secret"] == before
+    with pytest.raises(HTTPException) as e:
+        await api.patch_channel("ch1", api.ChannelPatch(access_token="new"), None)
+    assert e.value.status_code == 409 and lost.row["secret"] == before
+
+    async def probe(client, **_kw):
+        return {}
+
+    async def link(*_a):
+        pass
+
+    monkeypatch.setattr(api, "_probe_number", probe)
+    monkeypatch.setattr(api, "_link_account", link)
+    out = await api.patch_channel(
+        "ch1", api.ChannelPatch(access_token="new", app_secret="s2"), None)
+    assert out["signed_out"] is False and out["verify_token"]
+    assert secretbox.from_column(lost.row["secret"])["access_token"] == "new"
+
+
+def test_the_message_says_what_else_to_enter_again():
+    assert "WhatsApp" in str(secretbox.SecretKeyError())

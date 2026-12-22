@@ -944,7 +944,10 @@ class Bridge:
             "type": row["type"],
             "status": row["status"],
             "config": json.loads(row["config"] or "{}"),
-            "secret": secretbox.from_column(row["secret"]) or {},
+            # Unreadable = signed out: the signature check then refuses,
+            # and Meta keeps retrying while the key is put right.
+            "secret": secretbox.column_or_none(
+                row["secret"], f"channel {row['id']}") or {},
             "deployment_id": str(row["deployment_id"]),
             "public_key": row["public_key"],
             "deployment_status": row["deployment_status"],
@@ -1213,9 +1216,9 @@ async def verify(request: Request):
         return Response("bad request", status_code=400)
     pool = await bridge.pool()
     # Compared here, not in SQL: the stored secrets are encrypted.
-    rows = await pool.fetch("SELECT secret FROM channels")
-    known = [(secretbox.from_column(r["secret"]) or {}).get("verify_token") or ""
-             for r in rows]
+    rows = await pool.fetch("SELECT id, secret FROM channels")
+    known = [(secretbox.column_or_none(r["secret"], f"channel {r['id']}") or {})
+             .get("verify_token") or "" for r in rows]
     if not any(k and hmac.compare_digest(k.encode(), token.encode()) for k in known):
         logger.warning("webhook verification refused: unknown verify token")
         return Response("forbidden", status_code=403)

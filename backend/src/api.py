@@ -1325,11 +1325,20 @@ def _agent_vision(row) -> bool:
     return bool(cfg and config.vision_capable(cfg))
 
 
+SIGNED_OUT_CHANNEL = (
+    "this number's saved credentials cannot be read, because ARYA_SECRET_KEY"
+    " is not the one they were saved with. Put the original key back in .env,"
+    " or disconnect the number and connect it again."
+)
+
+
 def _channel_out(row, request: Request) -> dict:
     cfg = row["config"] if isinstance(row["config"], dict) else json.loads(
         row["config"] or "{}"
     )
-    secret = secretbox.from_column(row["secret"]) or {}
+    secret = secretbox.column_or_none(row["secret"], f"channel {row['id']}")
+    signed_out = secret is None
+    secret = secret or {}
     merged = {**CHANNEL_DEFAULTS, **cfg}
     return {
         "id": row["id"],
@@ -1360,6 +1369,8 @@ def _channel_out(row, request: Request) -> dict:
         "subscribe_error": merged.get("subscribe_error"),
         "app_id": merged.get("app_id"),
         "agent_vision": _agent_vision(row),
+        # The stored credentials cannot be decrypted (ARYA_SECRET_KEY).
+        "signed_out": signed_out,
         # Credentials never leave in full. The verify token does: the
         # operator has to paste it into Meta's console, and it is only a
         # shared handshake string, not an authority over anything.
@@ -1402,7 +1413,9 @@ def _channel_client(row) -> meta_wa.MetaClient:
     cfg = row["config"] if isinstance(row["config"], dict) else json.loads(
         row["config"] or "{}"
     )
-    secret = secretbox.from_column(row["secret"]) or {}
+    secret = secretbox.column_or_none(row["secret"], f"channel {row['id']}")
+    if secret is None:
+        raise HTTPException(409, SIGNED_OUT_CHANNEL)
     return meta_wa.MetaClient(
         cfg.get("phone_number_id", ""),
         secret.get("access_token", ""),
@@ -1545,7 +1558,12 @@ async def patch_channel(channel_id: str, req: ChannelPatch, request: Request):
     pool = await db.get_pool(_dsn())
     row = await _channel_or_404(pool, channel_id)
     cfg = json.loads(row["config"] or "{}")
-    secret = secretbox.from_column(row["secret"]) or {}
+    secret = secretbox.column_or_none(row["secret"], f"channel {channel_id}")
+    if secret is None and (req.app_secret or req.access_token):
+        # Half a pair would replace what the original key could still open.
+        if not (req.app_secret and req.access_token):
+            raise HTTPException(409, SIGNED_OUT_CHANNEL)
+        secret = {"verify_token": secrets.token_urlsafe(18)}
     for key in ("api_version", "idle_minutes", "images", "voice_reply",
                 "history_turns"):
         value = getattr(req, key)
@@ -1571,8 +1589,9 @@ async def patch_channel(channel_id: str, req: ChannelPatch, request: Request):
             await client.aclose()
     status = req.status or row["status"]
     await pool.execute(
-        "UPDATE channels SET status=$2, config=$3::jsonb, secret=$4::jsonb,"
-        " updated_at=now() WHERE id=$1",
+        # A secret that cannot be read and was not entered again stays as it is.
+        "UPDATE channels SET status=$2, config=$3::jsonb,"
+        " secret=COALESCE($4::jsonb, secret), updated_at=now() WHERE id=$1",
         channel_id, status, json.dumps(cfg), secretbox.to_column(secret),
     )
     return _channel_out(await _channel_or_404(pool, channel_id), request)

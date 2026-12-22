@@ -263,6 +263,15 @@ export default function ChannelsCard({ agentId, capConcurrent, engine = null, he
             </span>
           </div>
 
+          {c.signed_out && (
+            <div className="note warn" role="alert" style={{ marginTop: 10 }}>
+              <b>This number is signed out.</b> Its saved credentials cannot be
+              read, because ARYA_SECRET_KEY is not the one they were saved
+              with. Put the original key back in .env, or disconnect the number
+              and connect it again.
+            </div>
+          )}
+
           <CopyField
             label="Callback URL for Meta"
             value={c.webhook_url}
