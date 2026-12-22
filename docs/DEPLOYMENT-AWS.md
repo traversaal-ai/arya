@@ -267,6 +267,7 @@ admin token" until that is done.
 
 - [ ] Elastic IP allocated and associated (not the auto-assigned one)
 - [ ] SSH (port 22) tightened from Anywhere to **My IP** in the security group (remember this disables the browser Connect button; keep the .pem)
+- [ ] **Retention** decided: `ARYA_RETENTION_DAYS` in `.env` deletes calls and their logs after that many days (unset = kept forever)
 - [ ] **Allowed websites** locked to the real customer domains (while it is empty, no website can show the widget)
 - [ ] Call caps reviewed for the expected traffic (defaults: 3 concurrent, 100/day, 600 s per call; change via `PATCH /api/agents/<id>/deployment` or the builder)
 - [ ] Provider keys set on the engine and verified via `/api/setup/status`

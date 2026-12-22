@@ -286,6 +286,7 @@ admin token" until that is done.
 ## Before going live (checklist)
 
 - [ ] Static IP reserved and attached (not ephemeral)
+- [ ] **Retention** decided: `ARYA_RETENTION_DAYS` in `.env` deletes calls and their logs after that many days (unset = kept forever)
 - [ ] **Allowed websites** locked to the real customer domains (while it is empty, no website can show the widget)
 - [ ] Call caps reviewed for the expected traffic (defaults: 3 concurrent, 100/day, 600 s per call; change via `PATCH /api/agents/<id>/deployment` or the builder)
 - [ ] Provider keys set on the engine and verified via `/api/setup/status`

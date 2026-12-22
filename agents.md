@@ -290,7 +290,9 @@ backend/
                        tokens (mint/verify), user_id derivation, the bridge
                        token check, and the SQL that forgets one person
                        (messages, artifacts, tool_events, rag_events,
-                       conversations, channel rows). Pure, no FastAPI.
+                       conversations, channel rows), one deleted agent, or
+                       everything older than ARYA_RETENTION_DAYS. A new table
+                       with call data belongs in all three. No FastAPI.
     rag.py             extract (docling) → chunk → embed → Qdrant. Pure fns.
     website.py         fetch a business homepage (httpx, 8s cap) → plain text
                        (stdlib HTMLParser). Never raises; ok/error dicts.

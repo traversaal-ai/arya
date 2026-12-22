@@ -120,14 +120,25 @@ async def _validate_full(cfg: dict) -> list[str]:
     )
 
 
+# Calls and their logs are deleted after this many days. 0 keeps everything:
+# deleting an existing install's history has to be the owner's choice.
+RETENTION_DAYS = int(os.environ.get("ARYA_RETENTION_DAYS") or 0)
+
+
 async def session_reaper(pool):
     """conversations.ended_at can stay NULL after a worker crash. Every
     60s, close rows idle past the grace window, stamped with the last
     message's time so History shows a real duration. Cleanup, not
-    correctness — the quota counts are already time-windowed."""
+    correctness — the quota counts are already time-windowed.
+
+    Also applies ARYA_RETENTION_DAYS, when the owner set one."""
     while True:
         await asyncio.sleep(60)
         try:
+            if RETENTION_DAYS > 0 and (
+                n := await visitors.purge_expired_rows(pool, RETENTION_DAYS)
+            ):
+                logger.info(f"retention: deleted {n} call(s) older than {RETENTION_DAYS} days")
             await pool.execute(
                 "UPDATE conversations c SET ended_at = COALESCE("
                 " (SELECT max(m.created_at) FROM messages m"
@@ -500,8 +511,9 @@ async def activate_agent(agent_id: str):
 @api.delete("/agents/{agent_id}")
 async def delete_agent(agent_id: str, cascade: bool = True):
     """Remove an agent completely: its config, its knowledge-base documents
-    (DB rows + S3 files + Qdrant vectors), its Mem0 memories, and its
-    conversations/transcripts. Conversations created before agent stamping
+    (DB rows + S3 files + Qdrant vectors), its Mem0 memories, its
+    conversations/transcripts with their tool, search and metric records,
+    and its channels. Conversations created before agent stamping
     existed (no agent_id in metadata) are left untouched.
 
     cascade=0 (sent by the engine proxy) keeps this delete local to the box
@@ -545,22 +557,8 @@ async def delete_agent(agent_id: str, cascade: bool = True):
     convs_purged = 0
     try:
         pool = await db.get_pool(_dsn())
-        conv_rows = await pool.fetch(
-            "SELECT id FROM conversations WHERE metadata->>'agent_id' = $1",
-            agent_id,
-        )
-        for row in conv_rows:
-            await pool.execute(
-                "DELETE FROM messages WHERE conversation_id = $1", row["id"]
-            )
-            await pool.execute(
-                "DELETE FROM artifacts WHERE conversation_id = $1", row["id"]
-            )
-        await pool.execute(
-            "DELETE FROM conversations WHERE metadata->>'agent_id' = $1",
-            agent_id,
-        )
-        convs_purged = len(conv_rows)
+        async with pool.acquire() as conn, conn.transaction():
+            convs_purged = await visitors.purge_agent_rows(conn, agent_id)
     except Exception as e:
         logger.warning(f"conversation purge incomplete for agent {agent_id}: {e}")
     memories_purged = False
