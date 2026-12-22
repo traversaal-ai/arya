@@ -151,8 +151,9 @@ def _row(**kw):
 
 
 class _Pool:
-    def __init__(self, convs, tools=(), latency=()):
+    def __init__(self, convs, tools=(), latency=(), pipeline=()):
         self.convs, self.tools, self.latency = convs, tools, latency
+        self.pipeline = pipeline
 
     async def fetch(self, sql, *a):
         if "c.metadata->'evals' AS evals" in sql:
@@ -161,6 +162,8 @@ class _Pool:
             return self.latency
         if "metric_type = 'ToolCall' GROUP BY b" in sql:
             return self.tools
+        if "metric_type = 'ErrorEvent' GROUP BY b" in sql:
+            return self.pipeline
         return []
 
     async def fetchval(self, sql, *a):
@@ -279,6 +282,21 @@ async def test_the_error_rate_is_the_composite_over_answers_lookups_and_tool_cal
     assert err["errors"][1] == 2 and err["by"]["evals"][1] == 1 and err["by"]["connection"][1] == 1
     assert err["rate"][1] == pytest.approx(1.0)
     assert err["rate"][2] is None  # nothing happened: no rate, not 0%
+
+
+async def test_pipeline_errors_count_in_the_error_rate_and_never_push_it_past_100_percent():
+    pool = _Pool(
+        [_row(id="A", started_at=_t(12, 10), ended_at=_t(12, 15), assistant_turns=3)],
+        pipeline=[
+            {"b": dt.datetime(2026, 10, 12), "n": 2},
+            # A day where every request failed and nothing was answered.
+            {"b": dt.datetime(2026, 10, 13), "n": 4},
+        ],
+    )
+    err = (await _series(pool))["series"]["errors"]
+    assert err["by"]["pipeline"] == [2, 4, 0]
+    assert err["errors"] == [2, 4, 0] and err["denominator"] == [5, 4, 0]
+    assert err["rate"] == [pytest.approx(0.4), pytest.approx(1.0), None]
 
 
 async def test_latency_rows_fill_their_bucket_and_leave_the_rest_as_gaps():

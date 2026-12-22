@@ -181,7 +181,7 @@ export default function Trends({ tab, data, onPick, breakdown }) {
     </Panel>
   );
   const errorRate = (
-    <Panel title="Error rate" info="Failed tool calls, knowledge-base errors and timeouts, failed evaluation runs, and calls that lost their connection, as a share of all answers, lookups and tool calls in the bucket.">
+    <Panel title="Error rate" info="Failed tool calls, knowledge-base errors and timeouts, failed evaluation runs, calls that lost their connection, and failed speech, model or voice requests, as a share of everything the agent did in that hour, day or week.">
       <TrendChart labels={labels} bucket={bucket} csvName="error-rate" unit="%" height={140} onPick={pick(null)}
         series={[{ key: "er", label: "Error rate", values: s.errors.rate, tone: "bad" }]}
         emptyText="No calls or lookups in this window" zeroText="No errors in this window" />
@@ -369,6 +369,10 @@ export default function Trends({ tab, data, onPick, breakdown }) {
                   { key: "kb", label: "Knowledge base", values: s.errors.by.kb },
                   { key: "evals", label: "Evaluation runs", values: s.errors.by.evals },
                   { key: "conn", label: "Connection lost", values: s.errors.by.connection },
+                  // Absent from an engine running an older build.
+                  ...(s.errors.by.pipeline
+                    ? [{ key: "pipe", label: "Speech, model or voice", values: s.errors.by.pipeline }]
+                    : []),
                 ]}
                 emptyText="No errors in this window" />
             </Panel>

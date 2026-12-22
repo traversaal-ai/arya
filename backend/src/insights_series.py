@@ -373,16 +373,35 @@ async def series(pool, *, agent_id, start_utc, end_utc, off, days, bucket):
 
     # 6. Composite error rate (plan section 4, graph 12): tool failures,
     # knowledge-base errors or timeouts, failed eval runs, connection-lost
-    # endings; over answers + lookups + tool calls. Components kept so the
-    # tooltip can explain a spike.
+    # endings, and pipeline errors (speech-to-text, model or voice requests
+    # the worker recorded as failed, the same rows the breakdown splits by
+    # stage); over answers + lookups + tool calls + those failed requests.
+    # A failed request often produces no answer, so it has to be in the
+    # denominator too. Components kept so the tooltip can explain a spike.
+    pipe_rows = await pool.fetch(
+        "SELECT date_trunc($5::text, t.created_at - $4::interval) AS b,"
+        " count(*) AS n"
+        + tm_scope
+        + " AND t.metric_type = 'ErrorEvent' GROUP BY b",
+        *args, off, bucket,
+    )
+    pipeline = zeros()
+    for r in pipe_rows:
+        i = index.get(r["b"].replace(tzinfo=None))
+        if i is not None:
+            pipeline[i] = r["n"]
     err_by = {
         "tools": tools["failed"],
         "kb": [kb["errors"][i] for i in range(n)],
         "evals": eval_failures,
         "connection": endings["connection_lost"],
+        "pipeline": pipeline,
     }
     err_total = [sum(err_by[k][i] for k in err_by) for i in range(n)]
-    err_denom = [assistant_turns[i] + kb["lookups"][i] + tools["calls"][i] for i in range(n)]
+    err_denom = [
+        assistant_turns[i] + kb["lookups"][i] + tools["calls"][i] + pipeline[i]
+        for i in range(n)
+    ]
     err_rate = [
         round(err_total[i] / err_denom[i], 4) if err_denom[i] else None
         for i in range(n)
