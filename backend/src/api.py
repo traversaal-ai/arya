@@ -56,6 +56,7 @@ import insights_breakdown
 import insights_series
 import memory
 import meta_wa
+import netguard
 import rag
 import secretbox
 import visitors
@@ -435,7 +436,9 @@ async def local_check(req: LocalCheckReq):
     if not normalized.startswith(("http://", "https://")):
         return {"ok": False, "error": "endpoint must start with http:// or https://"}
     try:
-        async with httpx.AsyncClient(timeout=LOCAL_CHECK_TIMEOUT_S) as client:
+        async with httpx.AsyncClient(
+            timeout=LOCAL_CHECK_TIMEOUT_S, transport=netguard.local_transport()
+        ) as client:
             resp = await client.get(f"{normalized}/models")
             resp.raise_for_status()
             data = resp.json()

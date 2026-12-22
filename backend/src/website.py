@@ -2,8 +2,8 @@
 
 Used once, at wizard time: the extracted text is stored on the agent
 config (business.website_context) and folded into the generated system
-prompt. Single-user local tool — the URL is typed by the person running
-the app, so scheme validation is enough; no private-IP blocklist.
+prompt. Only public addresses are fetched (netguard.py): the text comes back
+to the browser, so a private address would expose the server's own network.
 
 Never raises: every outcome is a dict, ok or not, so the API route can
 return HTTP 200 either way and the wizard proceeds without the site.
@@ -14,6 +14,8 @@ import re
 from html.parser import HTMLParser
 
 import httpx
+
+import netguard
 
 FETCH_TIMEOUT_S = 8.0
 MAX_BYTES = 1_500_000  # stop reading after ~1.5 MB of HTML
@@ -108,6 +110,7 @@ async def fetch_website_text(url: str) -> dict:
         async with httpx.AsyncClient(
             timeout=FETCH_TIMEOUT_S,
             follow_redirects=True,
+            transport=netguard.public_transport(),
             headers={"User-Agent": "Arya/1.0 (+local voice-agent starter kit)"},
         ) as client:
             async with client.stream("GET", normalized) as resp:
@@ -125,6 +128,8 @@ async def fetch_website_text(url: str) -> dict:
         html = raw.decode("utf-8", errors="replace")
     except (httpx.TimeoutException, asyncio.TimeoutError):
         return {"ok": False, "error": "timeout"}
+    except netguard.BlockedAddressError:
+        return {"ok": False, "error": "that address is not a public website"}
     except httpx.HTTPError:
         return {"ok": False, "error": "unreachable"}
     except Exception as e:  # truly never raise into the route

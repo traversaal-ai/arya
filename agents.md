@@ -116,6 +116,14 @@ backend/
                        routes go on `api`; `open_rt` is for the few a stranger
                        may call, and test_admin_gate.py lists them by name.
                        No /docs pages; the schema is /api/openapi.json.
+    netguard.py        which addresses the server may connect to when a person
+                       typed the URL and the reply is shown back: public
+                       sites only for the website fetch, anything but cloud
+                       metadata for the model server check. Checked on the
+                       resolved address at every redirect; pass its transport
+                       to any new httpx client of that kind.
+    secretbox.py       encryption at rest for stored credentials
+                       (ARYA_SECRET_KEY); see "Provider keys" below.
     providers.py       provider dispatch → AgentSession. Cascaded only:
                        "openai" = openai STT → LLM → TTS (one key);
                        "groq"   = Groq Whisper STT + Groq GPT-OSS 120B LLM
