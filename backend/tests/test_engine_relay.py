@@ -169,12 +169,12 @@ async def test_a_repush_keeps_what_the_engine_had_attached(monkeypatch):
         return UploadFile(io.BytesIO(buf.getvalue()), filename="agent.zip")
 
     # The push strips connectors: what was attached here survives it.
-    out = await api.import_agent(export({"id": "agent-x", "name": "Flux v2"}))
+    out = await api.import_agent(export({"id": "agent-x", "name": "Flux v2"}), replace=True)
     assert out["imported"] is True
     assert saved["name"] == "Flux v2" and saved["connectors"] == attached
 
     # An export that does carry connectors (a future builder-side choice)
     # wins over the engine's, so the push stays the source of truth.
     await api.import_agent(export({"id": "agent-x", "name": "Flux v3",
-                                   "connectors": [{"connection_id": "conn-2"}]}))
+                                   "connectors": [{"connection_id": "conn-2"}]}), replace=True)
     assert saved["connectors"] == [{"connection_id": "conn-2"}]

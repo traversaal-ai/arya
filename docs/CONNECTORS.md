@@ -26,6 +26,16 @@ Five kinds ship today:
   HTTP or SSE), with an optional bearer token. This is also the slot for
   anything you build yourself.
 
+## Actions wait for the caller
+
+A tool that books, changes, cancels or sends never runs on the agent's first
+try. The first call changes nothing: the agent gets the details back, reads
+them out and asks. It runs when the caller has answered and the agent calls
+it again with the same details. The app enforces this, so a sentence hidden
+in a document, an email or a web page cannot make the agent act by itself.
+The app cannot tell a yes from a no; that is still the agent's judgement.
+`ARYA_CONFIRM_ACTIONS=0` in `.env` switches it off.
+
 ## Connections are shared, attachment is per agent
 
 You connect a system once (Options, Connectors section). That connection
@@ -316,7 +326,7 @@ Database connector, specifically:
 - **the query took longer than 3 seconds and was stopped**: the agent asked
   for something too big. Index the column it filters on, or narrow the
   question.
-- Agents on a **public embed** get database tools only if you ticked "Allow
-  in public embed sessions" on the attachment. Think twice: a visitor could
-  ask about someone else's order. Prefer keeping the database owner-only and
-  exposing a narrower lookup instead.
+- Agents on a **public embed, share link or WhatsApp number** never get the
+  database tools, even with "Allow in public embed sessions" ticked: a free
+  query cannot tell one visitor's rows from another's. The shop order desk
+  still works there, because it only reads the identified customer's rows.

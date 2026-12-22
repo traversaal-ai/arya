@@ -45,8 +45,8 @@ See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) for deploying an engine.
 
 - **Allowed websites**: if the deployment's allowed-origins list is not
   empty, it must contain this page's exact origin, port included
-  (`http://localhost:5500`). An empty list allows any origin, which is
-  fine for local testing but should be locked down before going live.
+  (`http://localhost:5500`). With an empty list, pages on `localhost` work
+  and real websites do not; add each site before going live.
 - **Microphone**: browsers only grant the mic on secure contexts.
   `http://localhost` counts; opening the file directly (`file:///...`)
   does not. Always go through a server.

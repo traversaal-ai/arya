@@ -7,9 +7,11 @@ Run from backend/:  uv run uvicorn api:app --app-dir src --port 8000
 """
 
 import asyncio
+import base64
 import datetime
-import hmac
+import hashlib
 import io
+import ipaddress
 import json
 import logging
 import os
@@ -39,13 +41,14 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from livekit import api as lk_api
 from minio import Minio
 from pydantic import BaseModel, Field
 from starlette.middleware.base import BaseHTTPMiddleware
 
+import admin_auth
 import catalog
 import media
 import providers
@@ -57,12 +60,16 @@ import insights_breakdown
 import insights_series
 import memory
 import meta_wa
+import netguard
 import rag
+import redact
+import secretbox
 import visitors
 import website
 
 logger = logging.getLogger("api")
 logging.basicConfig(level=logging.INFO)
+redact.quiet_logs()
 
 load_dotenv(config.BACKEND_DIR / ".env.local")
 
@@ -188,14 +195,25 @@ async def _owner_problems(cfg: dict) -> list[str]:
     return problems + offline
 
 
+# Calls and their logs are deleted after this many days. 0 keeps everything:
+# deleting an existing install's history has to be the owner's choice.
+RETENTION_DAYS = int(os.environ.get("ARYA_RETENTION_DAYS") or 0)
+
+
 async def session_reaper(pool):
     """conversations.ended_at can stay NULL after a worker crash. Every
     60s, close rows idle past the grace window, stamped with the last
     message's time so History shows a real duration. Cleanup, not
-    correctness — the quota counts are already time-windowed."""
+    correctness — the quota counts are already time-windowed.
+
+    Also applies ARYA_RETENTION_DAYS, when the owner set one."""
     while True:
         await asyncio.sleep(60)
         try:
+            if RETENTION_DAYS > 0 and (
+                n := await visitors.purge_expired_rows(pool, RETENTION_DAYS)
+            ):
+                logger.info(f"retention: deleted {n} call(s) older than {RETENTION_DAYS} days")
             await pool.execute(
                 "UPDATE conversations c SET ended_at = COALESCE("
                 " (SELECT max(m.created_at) FROM messages m"
@@ -211,21 +229,47 @@ async def session_reaper(pool):
             logger.warning(f"session reaper skipped a cycle: {e}")
 
 
+async def _seal_stored_secrets(pool) -> None:
+    """Encrypt credentials stored before ARYA_SECRET_KEY existed. A file
+    sealed with another key stops the start here, with the way out in the
+    message, instead of looking like "no keys saved"."""
+    if not secretbox.enabled():
+        logger.warning(
+            "ARYA_SECRET_KEY is not set: stored keys and tokens are kept in"
+            " plain text. Run ./scripts/init.sh once to add it."
+        )
+    for path in (config.KEYS_PATH, ENGINES_PATH):
+        if secretbox.seal_file(path):
+            logger.info(f"encrypted {path.name}")
+    for table in ("connections", "channels"):
+        if n := await secretbox.seal_table(pool, table):
+            logger.info(f"encrypted {n} stored credential(s) in {table}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if RUNTIME_ONLY and not _admin_token():
-        # An engine is public by definition; its admin surface (import,
-        # publish) must never boot unprotected.
-        raise RuntimeError(
-            "ARYA_RUNTIME_ONLY=1 requires ARYA_ADMIN_TOKEN to be set"
-        )
+    if not admin_auth.admin_token():
+        # The builder reads transcripts, changes prompts and holds provider
+        # keys; it must never boot unprotected, on an engine or a laptop.
+        raise RuntimeError(admin_auth.MISSING_TOKEN_MSG)
     pool = await db.get_pool(_dsn())
     # Catalogs (model lists, search registry, embedding profiles) are
     # DB-backed and editable at runtime; first boot writes the seeds.
     await catalog.ensure_seeded(pool)
+    await _seal_stored_secrets(pool)
     if not minio.bucket_exists(S3["bucket"]):
         minio.make_bucket(S3["bucket"])
         logger.info(f"created bucket {S3['bucket']}")
+    unlisted = await pool.fetch(
+        "SELECT agent_id FROM deployments WHERE status = 'active'"
+        " AND allowed_origins = '[]'::jsonb"
+    )
+    if unlisted:
+        logger.warning(
+            "published with no allowed websites, so no website can embed them"
+            " (only the share link and localhost work): "
+            + ", ".join(r["agent_id"] for r in unlisted)
+        )
     worker = asyncio.create_task(ingestion_worker(pool))
     reaper = asyncio.create_task(session_reaper(pool))
     logger.info("ingestion worker + session reaper started")
@@ -241,13 +285,19 @@ async def lifespan(app: FastAPI):
         logger.info(f"  Arya is ready:  {base or 'http://localhost:8000'}")
         logger.info("  Open that in Chrome or Edge. The 0.0.0.0 address")
         logger.info("  uvicorn prints is the same server, not a link.")
+        logger.info("  It asks once for the admin token: ARYA_ADMIN_TOKEN in .env")
         logger.info(bar)
     yield
     worker.cancel()
     reaper.cancel()
 
 
-app = FastAPI(title="Arya API", lifespan=lifespan)
+# The generated docs pages list every route, so they are not served to the
+# public. The admin can still read the schema at /api/openapi.json.
+app = FastAPI(
+    title="Arya API", lifespan=lifespan,
+    docs_url=None, redoc_url=None, openapi_url=None,
+)
 
 cors_origins = ["http://localhost:5173", "http://localhost:8000"]
 cors_origins += [
@@ -261,42 +311,80 @@ app.add_middleware(
 )
 
 # ─── admin gate ──────────────────────────────────────────────────────────────
-# Two routers: `open_rt` for the endpoints anything may call (health), and
-# `api` for the builder/admin surface. When ARYA_ADMIN_TOKEN is set, every
-# `api` route requires it; when unset (local single-user use) the gate is a
-# no-op and behavior is byte-for-byte what it was before.
-
-
-def _admin_token() -> str:
-    # Read per-request, not at import — .env.local load order and tests
-    # must not freeze an empty value.
-    return os.environ.get("ARYA_ADMIN_TOKEN", "").strip()
+# Two routers: `open_rt` for the endpoints anything may call (health, sign
+# in), and `api` for the builder/admin surface, which always needs
+# ARYA_ADMIN_TOKEN: as a header, or as the cookie /admin/login sets. There
+# is no open mode; without a token the app refuses to start (lifespan).
 
 
 # Runtime ("engine-only") mode: no builder SPA, embed surface + public API
 # only — the deploy target agents get PUSHED to. See the mounts at the
-# bottom of this file and the boot guard in lifespan.
+# bottom of this file.
 RUNTIME_ONLY = os.environ.get("ARYA_RUNTIME_ONLY", "").lower() in (
     "1", "true", "yes",
 )
 
 
 async def require_admin(
+    request: Request,
     x_arya_admin_token: str | None = Header(None),
     authorization: str | None = Header(None),
 ) -> None:
-    token = _admin_token()
-    if not token:
-        return
+    if not admin_auth.admin_token():
+        raise HTTPException(503, admin_auth.MISSING_TOKEN_MSG)
     supplied = x_arya_admin_token or (
         authorization[7:] if (authorization or "").startswith("Bearer ") else ""
     )
-    if not supplied or not hmac.compare_digest(supplied, token):
+    if supplied:
+        if not admin_auth.token_matches(supplied):
+            raise HTTPException(401, "admin token required")
+        return
+    if not admin_auth.session_valid(request.cookies.get(admin_auth.COOKIE_NAME)):
         raise HTTPException(401, "admin token required")
+    if request.method not in ("GET", "HEAD") and not admin_auth.same_origin(
+        request.headers, [*cors_origins, _public_base(request).lower()]
+    ):
+        raise HTTPException(403, "request did not come from the builder page")
 
 
 open_rt = APIRouter(prefix="/api")
 api = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
+
+
+class AdminLoginReq(BaseModel):
+    token: str = Field(max_length=500)
+
+
+@open_rt.post("/admin/login")
+async def admin_login(req: AdminLoginReq, request: Request):
+    """Trade the admin token for an HttpOnly cookie, so the browser never
+    keeps the token where a script could read it."""
+    if not _login_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "too many attempts, wait a minute")
+    if not admin_auth.token_matches(req.token):
+        raise HTTPException(401, "that admin token is not right")
+    https = "https" in (
+        request.url.scheme, request.headers.get("x-forwarded-proto", "").lower()
+    )
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(
+        admin_auth.COOKIE_NAME, admin_auth.mint_session(),
+        max_age=admin_auth.SESSION_TTL_S, path="/api",
+        httponly=True, samesite="strict", secure=https,
+    )
+    return resp
+
+
+@open_rt.post("/admin/logout")
+async def admin_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(admin_auth.COOKIE_NAME, path="/api")
+    return resp
+
+
+@api.get("/openapi.json")
+async def openapi_schema():
+    return app.openapi()
 
 
 # ─── setup: provider keys ────────────────────────────────────────────────────
@@ -317,7 +405,7 @@ class KeysReq(BaseModel):
 
 @api.post("/setup/keys")
 async def set_keys(req: KeysReq):
-    """Store provider keys (local plaintext file, single-user dev tool).
+    """Store provider keys (a local file, encrypted by secretbox.py).
     Empty string removes a key; null leaves it untouched."""
     config.save_keys({k: v for k, v in req.model_dump().items() if v is not None})
     return {"saved": True, "keys": config.key_status(), "masked": config.masked_keys()}
@@ -374,9 +462,8 @@ async def list_models():
 
 
 # ─── catalogs: runtime-editable model/provider registries ────────────────────
-# NOTE: unauthenticated today, like every other route on this single-user
-# tool. Gate it behind ARYA_ADMIN_TOKEN before exposing this API publicly —
-# a writable catalog can repoint models and endpoints for every agent.
+# Admin only, like everything on `api`: a writable catalog can repoint
+# models and endpoints for every agent.
 
 
 class CatalogPutReq(BaseModel):
@@ -448,7 +535,9 @@ async def local_check(req: LocalCheckReq):
     if not normalized.startswith(("http://", "https://")):
         return {"ok": False, "error": "endpoint must start with http:// or https://"}
     try:
-        async with httpx.AsyncClient(timeout=LOCAL_CHECK_TIMEOUT_S) as client:
+        async with httpx.AsyncClient(
+            timeout=LOCAL_CHECK_TIMEOUT_S, transport=netguard.local_transport()
+        ) as client:
             resp = await client.get(f"{normalized}/models")
             resp.raise_for_status()
             data = resp.json()
@@ -470,9 +559,9 @@ async def local_check(req: LocalCheckReq):
 
 @open_rt.get("/health")
 async def health():
-    """Liveness + gate discovery: the SPA learns from `admin_required`
-    whether it must ask the owner for the admin token."""
-    return {"ok": True, "admin_required": bool(_admin_token())}
+    """Liveness only. The SPA learns that it must sign in from the first
+    401, so a passing stranger learns nothing here."""
+    return {"ok": True}
 
 
 # ─── agents: templates + the active agent ────────────────────────────────────
@@ -497,8 +586,9 @@ async def activate_agent(agent_id: str):
 @api.delete("/agents/{agent_id}")
 async def delete_agent(agent_id: str, cascade: bool = True):
     """Remove an agent completely: its config, its knowledge-base documents
-    (DB rows + S3 files + Qdrant vectors), its Mem0 memories, and its
-    conversations/transcripts. Conversations created before agent stamping
+    (DB rows + S3 files + Qdrant vectors), its Mem0 memories, its
+    conversations/transcripts with their tool, search and metric records,
+    and its channels. Conversations created before agent stamping
     existed (no agent_id in metadata) are left untouched.
 
     cascade=0 (sent by the engine proxy) keeps this delete local to the box
@@ -542,22 +632,8 @@ async def delete_agent(agent_id: str, cascade: bool = True):
     convs_purged = 0
     try:
         pool = await db.get_pool(_dsn())
-        conv_rows = await pool.fetch(
-            "SELECT id FROM conversations WHERE metadata->>'agent_id' = $1",
-            agent_id,
-        )
-        for row in conv_rows:
-            await pool.execute(
-                "DELETE FROM messages WHERE conversation_id = $1", row["id"]
-            )
-            await pool.execute(
-                "DELETE FROM artifacts WHERE conversation_id = $1", row["id"]
-            )
-        await pool.execute(
-            "DELETE FROM conversations WHERE metadata->>'agent_id' = $1",
-            agent_id,
-        )
-        convs_purged = len(conv_rows)
+        async with pool.acquire() as conn, conn.transaction():
+            convs_purged = await visitors.purge_agent_rows(conn, agent_id)
     except Exception as e:
         logger.warning(f"conversation purge incomplete for agent {agent_id}: {e}")
     memories_purged = False
@@ -773,8 +849,11 @@ async def put_active(req: ActiveReq):
     if req.config is not None:
         cfg = req.config
     else:
-        base = config.load_template(req.template_id) if req.template_id else None
-        if base is None:
+        if req.template_id:
+            base = config.load_template(req.template_id)
+            if base is None:
+                raise HTTPException(404, "unknown template")
+        else:
             base = config.load_active()
         cfg = json.loads(json.dumps(base))  # deep copy
         config.deep_merge(cfg, req.overrides)
@@ -1167,7 +1246,7 @@ async def deployment_usage(agent_id: str):
 # The webhook itself does NOT terminate here. It terminates in the
 # arya-whatsapp bridge, which needs host networking to join LiveKit rooms
 # (see docker-compose.yml). This module only manages the rows; the bridge
-# reads them. `secret` is plaintext JSONB, the same posture as connections.
+# reads them. `secret` is encrypted by secretbox.py, like connections.
 
 CHANNEL_TYPES = ("whatsapp",)
 
@@ -1248,9 +1327,7 @@ def _channel_out(row, request: Request) -> dict:
     cfg = row["config"] if isinstance(row["config"], dict) else json.loads(
         row["config"] or "{}"
     )
-    secret = row["secret"] if isinstance(row["secret"], dict) else json.loads(
-        row["secret"] or "{}"
-    )
+    secret = secretbox.from_column(row["secret"]) or {}
     merged = {**CHANNEL_DEFAULTS, **cfg}
     return {
         "id": row["id"],
@@ -1323,9 +1400,7 @@ def _channel_client(row) -> meta_wa.MetaClient:
     cfg = row["config"] if isinstance(row["config"], dict) else json.loads(
         row["config"] or "{}"
     )
-    secret = row["secret"] if isinstance(row["secret"], dict) else json.loads(
-        row["secret"] or "{}"
-    )
+    secret = secretbox.from_column(row["secret"]) or {}
     return meta_wa.MetaClient(
         cfg.get("phone_number_id", ""),
         secret.get("access_token", ""),
@@ -1456,7 +1531,7 @@ async def add_channel(agent_id: str, req: ChannelReq, request: Request):
     await pool.execute(
         "INSERT INTO channels (id, deployment_id, type, status, config, secret)"
         " VALUES ($1, $2, $3, 'active', $4::jsonb, $5::jsonb)",
-        channel_id, dep["id"], req.type, json.dumps(cfg), json.dumps(secret),
+        channel_id, dep["id"], req.type, json.dumps(cfg), secretbox.to_column(secret),
     )
     return _channel_out(await _channel_or_404(pool, channel_id), request)
 
@@ -1468,7 +1543,7 @@ async def patch_channel(channel_id: str, req: ChannelPatch, request: Request):
     pool = await db.get_pool(_dsn())
     row = await _channel_or_404(pool, channel_id)
     cfg = json.loads(row["config"] or "{}")
-    secret = json.loads(row["secret"] or "{}")
+    secret = secretbox.from_column(row["secret"]) or {}
     for key in ("api_version", "idle_minutes", "images", "voice_reply",
                 "history_turns"):
         value = getattr(req, key)
@@ -1496,7 +1571,7 @@ async def patch_channel(channel_id: str, req: ChannelPatch, request: Request):
     await pool.execute(
         "UPDATE channels SET status=$2, config=$3::jsonb, secret=$4::jsonb,"
         " updated_at=now() WHERE id=$1",
-        channel_id, status, json.dumps(cfg), json.dumps(secret),
+        channel_id, status, json.dumps(cfg), secretbox.to_column(secret),
     )
     return _channel_out(await _channel_or_404(pool, channel_id), request)
 
@@ -1630,62 +1705,97 @@ async def export_agent(agent_id: str, include_docs: bool = True):
     )
 
 
-@api.post("/agents/import")
-async def import_agent(file: UploadFile = File(...)):
-    """Idempotent by agent id (re-push = update). Docs are re-ingested
-    through the normal pipeline; same-name docs already on this instance
-    are skipped so re-pushes don't duplicate the knowledge base."""
-    data = await file.read()
+def _read_export(data: bytes) -> tuple[dict, list[dict]]:
+    """An export zip as (config, documents), held to the limits an upload
+    has. Sizes are read from the zip's index before anything is unpacked."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
+        sizes = {i.filename: i.file_size for i in zf.infolist()}
+        if max(sizes.get(n, 0) for n in ("agent.json", "manifest.json")) > 2_000_000:
+            raise ValueError("oversized")
         cfg = json.loads(zf.read("agent.json"))
+        listed = (json.loads(zf.read("manifest.json")).get("docs") or []
+                  if "manifest.json" in sizes else [])
+        agent_id = cfg.get("id") or ""
     except Exception:
-        raise HTTPException(400, "not a valid agent export zip")
-    agent_id = cfg.get("id") or ""
+        raise HTTPException(400, "not a valid agent export zip") from None
     if not agent_id:
         raise HTTPException(400, "agent.json has no id")
+    if not isinstance(agent_id, str) or not config.valid_agent_id(agent_id):
+        raise HTTPException(400, "agent.json has an id that cannot be used")
+    docs: dict[str, dict] = {}
+    for d in listed:
+        name = d.get("filename") if isinstance(d, dict) else None
+        if not name or f"docs/{name}" not in sizes:
+            continue
+        if not isinstance(name, str) or re.search(r"[/\\\x00-\x1f]", name):
+            raise HTTPException(400, f"unusable document name {name!r}")
+        _check_format(name)
+        _check_size(sizes[f"docs/{name}"], name)
+        docs[name] = d
+    return cfg, [
+        {"filename": n, "content_type": d.get("content_type"), "read":
+         (lambda n=n: zf.read(f"docs/{n}"))} for n, d in docs.items()
+    ]
+
+
+@api.post("/agents/import")
+async def import_agent(file: UploadFile = File(...), replace: bool = False):
+    """Create an agent from an export, or with replace=1 update the one
+    already here under that id (what a push from a builder does). Everything
+    is checked before anything is saved. Docs are re-ingested through the
+    normal pipeline; same-name docs already on this instance are skipped so
+    re-pushes don't duplicate the knowledge base."""
+    limit_mb = MAX_UPLOAD_MB * MAX_DOCS_PER_AGENT + 5
+    if (file.size or 0) > limit_mb * 1024 * 1024:
+        raise HTTPException(413, f"the export is larger than {limit_mb} MB")
+    cfg, docs = await asyncio.to_thread(_read_export, await file.read())
+    agent_id = cfg["id"]
+    prev = config.load_saved_agent(agent_id)
+    if prev and not replace:
+        raise HTTPException(
+            409, f"agent '{agent_id}' already exists here. Send replace=1 to"
+            " update it (a builder on the current version does this when it"
+            " deploys to an engine).",
+        )
+    pool = await db.get_pool(_dsn())
+    here = await pool.fetch(
+        "SELECT filename, status FROM knowledge_base WHERE agent_id = $1", agent_id
+    )
+    existing = {r["filename"] for r in here}
+    new = [d for d in docs if d["filename"] not in existing]
+    kept = sum(1 for r in here if r["status"] != "failed")
+    if new and kept + len(new) > MAX_DOCS_PER_AGENT:
+        raise HTTPException(
+            400, f"this agent would have {kept + len(new)} documents and the"
+            f" limit is {MAX_DOCS_PER_AGENT}. Delete some first.",
+        )
     # An export carries no connectors (they hold credentials), but THIS
     # machine may have had some attached to the agent since the last push,
     # through PUT /agents/{id}/connectors. Seen live: a re-push to switch
     # the model silently detached the shop database on the engine, and the
     # agent went back to asking for an email. What was attached here stays
     # attached; the push updates the agent, not what it reaches.
-    prev = config.load_saved_agent(agent_id)
     if prev and prev.get("connectors") and not cfg.get("connectors"):
         cfg["connectors"] = prev["connectors"]
     config.save_agent(cfg)
-    pool = await db.get_pool(_dsn())
-    existing = {
-        r["filename"] for r in await pool.fetch(
-            "SELECT filename FROM knowledge_base WHERE agent_id = $1", agent_id
-        )
-    }
-    manifest = json.loads(zf.read("manifest.json")) if "manifest.json" in zf.namelist() else {"docs": []}
-    ingested, skipped = 0, 0
-    for d in manifest.get("docs", []):
-        name = d.get("filename", "")
-        if not name or f"docs/{name}" not in zf.namelist():
-            continue
-        if name in existing:
-            skipped += 1
-            continue
-        blob = zf.read(f"docs/{name}")
+    for d in new:
+        name, blob = d["filename"], await asyncio.to_thread(d["read"])
         doc_id = uuid.uuid4()
         key = f"{doc_id}/{name}"
         minio.put_object(
             S3["bucket"], key, io.BytesIO(blob), len(blob),
-            content_type=d.get("content_type") or "application/octet-stream",
+            content_type=d["content_type"] or "application/octet-stream",
         )
         await pool.execute(
             "INSERT INTO knowledge_base (id, filename, content_type,"
             " size_bytes, object_key, status, agent_id, embedding_profile,"
             " progress) VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,0)",
-            doc_id, name, d.get("content_type"), len(blob), key, agent_id,
+            doc_id, name, d["content_type"], len(blob), key, agent_id,
             config.embedding_profile(cfg, config.load_keys())["name"],
         )
-        ingested += 1
-    return {"agent_id": agent_id, "imported": True,
-            "docs_ingesting": ingested, "docs_skipped": skipped}
+    return {"agent_id": agent_id, "imported": True, "replaced": bool(prev),
+            "docs_ingesting": len(new), "docs_skipped": len(docs) - len(new)}
 
 
 class PushReq(BaseModel):
@@ -1776,7 +1886,7 @@ async def push_agent(agent_id: str, req: PushReq):
     hdrs = {"X-Arya-Admin-Token": token}
     async with httpx.AsyncClient(timeout=120.0) as client:
         r = await client.post(
-            f"{base}/api/agents/import", headers=hdrs,
+            f"{base}/api/agents/import", headers=hdrs, params={"replace": "1"},
             files={"file": (f"{agent_id}.zip", export.body, "application/zip")},
         )
         if r.status_code != 200:
@@ -2071,18 +2181,24 @@ async def _prune_attachments(cfg: dict) -> None:
     try:
         pool = await db.get_pool(_dsn())
         rows = await pool.fetch(
-            "SELECT id, tools FROM connections WHERE id = ANY($1::text[])",
+            "SELECT id, type, tools FROM connections WHERE id = ANY($1::text[])",
             [str(a.get("connection_id") or "") for a in atts],
         )
     except Exception as e:
         logger.warning(f"attachment prune skipped: {e}")
         return
     listed: dict[str, set[str]] = {}
+    private: dict[str, frozenset] = {}
     for r in rows:
         d = connectors.row_to_dict(r)
+        private[d["id"]] = connectors.NEVER_PUBLIC.get(d["type"], frozenset())
         listed[d["id"]] = {t.get("name") for t in (d.get("tools") or [])
                            if isinstance(t, dict)}
     for a in atts:
+        if hidden := private.get(a.get("connection_id")):
+            a["public_tools"] = [
+                t for t in (a.get("public_tools") or []) if t not in hidden
+            ]
         names = listed.get(a.get("connection_id"))
         if not names:  # unknown row or never probed: leave the ticks alone
             continue
@@ -2288,9 +2404,11 @@ async def add_connection(req: ConnectionReq):
         "SELECT 1 FROM connections WHERE type = $1 AND url = $2", entry["id"], url
     ):
         raise HTTPException(409, "a connection to this server is already saved")
-    if entry["auth"] == "dsn" and await pool.fetchval(
-        "SELECT 1 FROM connections WHERE type = $1 AND secret->>'dsn' = $2",
-        entry["id"], credential,
+    if entry["auth"] == "dsn" and any(
+        (connectors.row_to_dict(r)["secret"] or {}).get("dsn") == credential
+        for r in await pool.fetch(
+            "SELECT name, secret FROM connections WHERE type = $1", entry["id"]
+        )
     ):
         raise HTTPException(409, "a connection to this database is already saved")
     # Sidecar types are validated against the real system before anything is
@@ -2317,7 +2435,7 @@ async def add_connection(req: ConnectionReq):
         " config, secret, tools, last_checked_at) VALUES ($1, $2, $3, $4, $5,"
         " 'connected', $6::jsonb, $7::jsonb, $8::jsonb, now())",
         row["id"], row["type"], name, url, row["transport"], json.dumps(cfg),
-        json.dumps(row["secret"]) if row["secret"] else None, json.dumps(tools),
+        secretbox.to_column(row["secret"]), json.dumps(tools),
     )
     return _connection_out(await _connection_or_404(pool, row["id"]))
 
@@ -2336,7 +2454,14 @@ async def patch_connection(conn_id: str, req: ConnectionPatch):
             url = req.url.strip().rstrip("/")
             if not url.startswith(("http://", "https://")):
                 raise HTTPException(400, "server URL must start with http:// or https://")
-            reprobe = reprobe or url != row.get("url")
+            if url != row.get("url"):
+                # The saved token was given for the old address. Sending it
+                # to a new one would hand it to whoever runs that server.
+                if row.get("secret") and not (req.credential or "").strip():
+                    raise HTTPException(
+                        400, "enter the token again to change the server address"
+                    )
+                reprobe = True
         if req.credential is not None:
             secret = connectors.secret_for(entry, req.credential)
             reprobe = True
@@ -2362,12 +2487,14 @@ async def patch_connection(conn_id: str, req: ConnectionPatch):
         except connectors.ProbeError as e:
             raise HTTPException(_probe_http_status(e), f"could not connect: {e}") from None
     await pool.execute(
-        "UPDATE connections SET name=$2, url=$3, secret=$4::jsonb, tools=$5::jsonb,"
+        "UPDATE connections SET name=$2, url=$3,"
+        " secret = CASE WHEN $10 THEN $4::jsonb ELSE secret END, tools=$5::jsonb,"
         " status=$6, error=$7, config=$9::jsonb, updated_at=now(),"
         " last_checked_at = CASE WHEN $8 THEN now() ELSE last_checked_at END"
         " WHERE id=$1",
-        conn_id, name, url, json.dumps(secret) if secret else None,
+        conn_id, name, url, secretbox.to_column(secret),
         json.dumps(tools), status, err, reprobe, json.dumps(cfg),
+        req.credential is not None,
     )
     return _connection_out(await _connection_or_404(pool, conn_id))
 
@@ -2535,7 +2662,7 @@ async def connection_oauth_callback(
         "UPDATE connections SET oauth_state=NULL, oauth_state_expires_at=NULL,"
         " status='connected', error=NULL, secret=$2::jsonb, config=$3::jsonb,"
         " updated_at=now() WHERE id=$1",
-        target_id, json.dumps(secret), json.dumps(cfg),
+        target_id, secretbox.to_column(secret), json.dumps(cfg),
     )
     fresh = await _connection_or_404(pool, target_id)
     # List the tools now so the Options card can show the checklist on
@@ -2548,7 +2675,7 @@ async def connection_oauth_callback(
 # ─── engines (saved connections to deployed engines) ─────────────────────────
 # The builder remembers engines it administers (name + URL + admin token) so
 # Deployments/Insights can show and manage the VM's real data. Same storage
-# posture as provider keys: a gitignored JSON file on the user's machine,
+# posture as provider keys: a gitignored, encrypted JSON file (secretbox.py),
 # owner-only permissions, token never sent to the browser (responses carry
 # it masked). The browser talks to the LOCAL backend only; the local backend
 # relays to the engine with the stored token (so no CORS, no token exposure).
@@ -2557,18 +2684,11 @@ ENGINES_PATH = config.DATA_DIR / "engines.json"
 
 
 def _load_engines() -> list[dict]:
-    try:
-        return json.loads(ENGINES_PATH.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
+    return secretbox.read_file(ENGINES_PATH, [])
 
 
 def _save_engines(engines: list[dict]) -> None:
-    config.DATA_DIR.mkdir(exist_ok=True)
-    tmp = ENGINES_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(engines, indent=2) + "\n")
-    os.chmod(tmp, 0o600)  # holds live admin tokens in plaintext
-    tmp.replace(ENGINES_PATH)
+    secretbox.write_file(ENGINES_PATH, engines)
 
 
 def _engine_or_404(engine_id: str) -> dict:
@@ -2997,6 +3117,48 @@ def _job_metadata(*, agent_id, conversation_id, user_id,
     })
 
 
+async def _free_dead_slots(pool, deployment) -> None:
+    """When a deployment looks full, ask LiveKit which of its open sessions
+    still have a person in them and close the rest. A session nobody joined,
+    or whose worker died, otherwise held its slot for 15 minutes, so three
+    abandoned starts locked a published agent."""
+    rows = await pool.fetch(
+        "SELECT id, room_name, started_at < now() - interval '30 seconds' AS settled"
+        " FROM conversations WHERE deployment_id = $1 AND ended_at IS NULL"
+        " AND started_at > now() - interval '15 minutes'",
+        deployment["id"],
+    )
+    if len(rows) < deployment["max_concurrent_sessions"]:
+        return
+    lkapi = _lk_client()
+    try:
+        for r in rows:
+            if not r["settled"]:  # still joining
+                continue
+            try:
+                found = await lkapi.room.list_participants(
+                    lk_api.ListParticipantsRequest(room=r["room_name"])
+                )
+                if any(p.kind != lk_api.ParticipantInfo.Kind.AGENT
+                       for p in found.participants):
+                    continue
+                await lkapi.room.delete_room(
+                    lk_api.DeleteRoomRequest(room=r["room_name"])
+                )
+            except lk_api.TwirpError as e:
+                if e.code != "not_found":
+                    raise
+            await pool.execute(
+                "UPDATE conversations SET ended_at = now()"
+                " WHERE id = $1 AND ended_at IS NULL", r["id"],
+            )
+    except Exception as e:
+        # Not knowing is not proof: the slots stay taken.
+        logger.warning(f"open sessions not checked: {e}")
+    finally:
+        await lkapi.aclose()
+
+
 async def _start_session(
     *, agent_cfg: dict, user_id: str | None, deployment=None,
     channel: str | None = None, external_user: str | None = None,
@@ -3035,6 +3197,7 @@ async def _start_session(
             conversation_id, room_name, row_meta,
         )
     else:
+        await _free_dead_slots(pool, deployment)
         # Quota check + insert must be ATOMIC per deployment (two racing
         # visitors would both pass a cap of 1). The open-now count is
         # time-windowed: ended_at can stay NULL after a crash, so a bare
@@ -3156,8 +3319,8 @@ async def start_conversation(req: ConversationReq | None = None):
 
 @api.post("/conversations/{conversation_id}/end")
 async def end_conversation(conversation_id: uuid.UUID):
-    """Delete the room -> participants disconnect -> the agent's shutdown
-    callback stamps ended_at."""
+    """Close the row and delete the room. The slot frees here and now; the
+    agent's shutdown callback later moves ended_at to its own clock."""
     pool = await db.get_pool(_dsn())
     row = await pool.fetchrow(
         "SELECT room_name FROM conversations WHERE id = $1", conversation_id
@@ -3169,7 +3332,7 @@ async def end_conversation(conversation_id: uuid.UUID):
     # merge (which only writes ended_reason when a watchdog fired) can
     # never race it away.
     await pool.execute(
-        "UPDATE conversations SET metadata ="
+        "UPDATE conversations SET ended_at = COALESCE(ended_at, now()), metadata ="
         " COALESCE(metadata, '{}'::jsonb) || '{\"ended_reason\":"
         " \"user_ended\"}'::jsonb WHERE id = $1",
         conversation_id,
@@ -3908,36 +4071,67 @@ conv_timeline.register(api, db, _dsn)
 # keys. Instructions/models never appear in an artifact.
 
 
-@open_rt.get("/artifacts/{artifact_id}")
-async def get_artifact(artifact_id: uuid.UUID):
+# An itinerary link works for anyone who has it (a traveller opens it from an
+# email with no login), so it does not work forever. 0 = never expires.
+ITINERARY_LINK_DAYS = int(os.environ.get("ARYA_ITINERARY_LINK_DAYS") or 180)
+_OLD_FONTS = re.compile(r"<!--fonts-start-->.*?<!--fonts-end-->", re.DOTALL)
+
+
+async def _live_artifact(artifact_id: uuid.UUID):
     pool = await db.get_pool(_dsn())
     row = await pool.fetchrow(
-        "SELECT html FROM artifacts WHERE id = $1", artifact_id
+        "SELECT kind, title, html, updated_at FROM artifacts WHERE id = $1", artifact_id
     )
     if not row:
         raise HTTPException(404, "unknown artifact")
+    if _link_expired(row["updated_at"]):
+        raise HTTPException(410, "this itinerary link has expired")
+    # Pages stored by older builds load a font from Google.
+    return row, _OLD_FONTS.sub("", row["html"])
+
+
+def _link_expired(updated_at) -> bool:
+    if ITINERARY_LINK_DAYS <= 0 or updated_at is None:
+        return False
+    age = datetime.datetime.now(datetime.timezone.utc) - updated_at
+    return age > datetime.timedelta(days=ITINERARY_LINK_DAYS)
+
+
+@open_rt.get("/artifacts/{artifact_id}")
+async def get_artifact(artifact_id: uuid.UUID):
+    _row, html = await _live_artifact(artifact_id)
+    html = html.replace(
+        'id="pdfLink" class="primary" href="#"',
+        f'id="pdfLink" class="primary" href="/api/artifacts/{artifact_id}/pdf"', 1,
+    )
     # no-store: the row is upserted in place mid-call. PDF is the only
     # advertised download (the page's own Save-as-PDF button); the raw
     # HTML download option was removed on purpose.
     return Response(
-        row["html"],
+        html,
         media_type="text/html; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+        headers={
+            "Cache-Control": "no-store",
+            # The page is text and inline styles. Nothing on it may run, load
+            # from elsewhere, or tell the sites it links to where it lives.
+            "Content-Security-Policy": "default-src 'none'; style-src"
+                " 'unsafe-inline'; base-uri 'none'; form-action 'none';"
+                " frame-ancestors 'self'",
+            "Referrer-Policy": "no-referrer",
+            "X-Robots-Tag": "noindex",
+        },
     )
 
 
 @open_rt.get("/artifacts/{artifact_id}/pdf")
-async def get_artifact_pdf(artifact_id: uuid.UUID):
+async def get_artifact_pdf(artifact_id: uuid.UUID, request: Request):
     """Server-rendered PDF of the artifact: real pagination (page counters,
     break control, margins) instead of the browser's print dialog. WeasyPrint
     renders the SAME stored HTML and print CSS, so screen, browser-print,
     and this file can never drift apart."""
-    pool = await db.get_pool(_dsn())
-    row = await pool.fetchrow(
-        "SELECT kind, title, html FROM artifacts WHERE id = $1", artifact_id
-    )
-    if not row:
-        raise HTTPException(404, "unknown artifact")
+    if not _pdf_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "too many downloads, wait a minute")
+    row, html = await _live_artifact(artifact_id)
     try:
         from weasyprint import HTML  # heavy import, deferred until first use
     except Exception as e:  # noqa: BLE001 — missing native libs read as ImportError variants
@@ -3945,12 +4139,6 @@ async def get_artifact_pdf(artifact_id: uuid.UUID):
         raise HTTPException(
             503, "PDF generation is not available on this deployment"
         ) from e
-    # The page references Google Fonts for browser viewing; the PDF renders
-    # offline, so strip that block and let installed fonts take over.
-    html = row["html"]
-    if "<!--fonts-start-->" in html:
-        pre, rest = html.split("<!--fonts-start-->", 1)
-        html = pre + rest.split("<!--fonts-end-->", 1)[1]
     # write_pdf is CPU-bound (typically under a second) — off the event loop.
     pdf = await asyncio.to_thread(lambda: HTML(string=html).write_pdf())
     safe = "".join(
@@ -4027,7 +4215,8 @@ async def _check_doc_limit(pool, agent_id: str | None) -> None:
         agent_id,
     )
     if n >= MAX_DOCS_PER_AGENT:
-        scope = "this agent" if agent_id else "the shared collection"
+        scope = {None: "the untagged collection",
+                 rag.SHARED: "the shared collection"}.get(agent_id, "this agent")
         raise HTTPException(
             400,
             f"{scope} already has {n} documents — the limit is"
@@ -4050,7 +4239,7 @@ def _check_format(filename: str) -> None:
 async def upload(file: UploadFile = File(...), agent_id: str | None = Form(None)):
     """Multipart file in -> stored in S3, ingestion queued immediately.
     The one-call path the UI uses. agent_id scopes the doc to one agent;
-    without it the doc is shared (visible to every agent)."""
+    agent_id=* shares it with every agent; without it no agent uses it."""
     _check_format(file.filename or "")
     pool = await db.get_pool(_dsn())
     await _reject_duplicate(pool, file.filename or "", agent_id)
@@ -4207,17 +4396,18 @@ async def ingest(doc_id: uuid.UUID):
 
 @api.get("/knowledge-base")
 async def list_docs(agent_id: str | None = None):
-    """All docs, or — with ?agent_id= — one agent's docs plus shared
-    (untagged) ones, mirroring what that agent can retrieve."""
+    """All docs, or — with ?agent_id= — one agent's docs plus shared ones,
+    mirroring what that agent can retrieve. A shared doc is listed with no
+    agent_id there, which is how the page knows to label it."""
     pool = await db.get_pool(_dsn())
     if agent_id:
         rows = await pool.fetch(
             "SELECT id, filename, status, progress, chunk_count, error, object_key,"
             " embedding_profile, agent_id, created_at, updated_at"
             " FROM knowledge_base"
-            " WHERE agent_id = $1 OR agent_id IS NULL"
+            " WHERE agent_id = $1 OR agent_id = $2"
             " ORDER BY created_at DESC",
-            agent_id,
+            agent_id, rag.SHARED,
         )
     else:
         rows = await pool.fetch(
@@ -4229,6 +4419,8 @@ async def list_docs(agent_id: str | None = None):
     for d in docs:
         d["id"] = str(d["id"])
         d.pop("object_key", None)
+        if agent_id and d["agent_id"] == rag.SHARED:
+            d["agent_id"] = None
         # The client polls while anything is still ingesting — served as a
         # boolean so the frontend never enumerates the status state machine.
         d["busy"] = d["status"] not in ("ready", "failed")
@@ -4466,12 +4658,16 @@ public = APIRouter(prefix="/api/public/v1")
 _PUBLIC_AGENT_FIELDS = ("id", "name", "icon", "description", "greeting")
 
 
+def _is_local_origin(origin: str) -> bool:
+    return urlsplit(origin).hostname in ("localhost", "127.0.0.1")
+
+
 async def _resolve_pk(request: Request):
-    """pk_ header/query → active deployment row, enforcing the origin
+    """pk_ header → active deployment row, enforcing the origin
     allowlist on the real request (preflights can't carry the key; the
     browser discards a disallowed response anyway). No Origin header
     (curl, server-to-server) passes — the key itself is the credential."""
-    pk = request.headers.get("x-arya-key") or request.query_params.get("key") or ""
+    pk = request.headers.get("x-arya-key") or ""
     if not (pk.startswith("pk_") and 20 <= len(pk) <= 70):
         raise HTTPException(401, "missing or malformed key")
     pool = await db.get_pool(_dsn())
@@ -4484,7 +4680,7 @@ async def _resolve_pk(request: Request):
         raise HTTPException(403, "this agent is paused")
     origins = json.loads(row["allowed_origins"])
     origin = (request.headers.get("origin") or "").rstrip("/").lower()
-    if origins and origin:
+    if origin:
         # The engine's own pages (the share link) always pass: a same-origin
         # call's Origin host equals the Host header it arrives with, and
         # PUBLIC_BASE_URL names this engine explicitly. Without this, adding
@@ -4496,7 +4692,13 @@ async def _resolve_pk(request: Request):
             origin.split("://", 1)[-1] == own_host
             or origin == os.environ.get("PUBLIC_BASE_URL", "").rstrip("/").lower()
         )
-        if not is_self and origin not in [o.rstrip("/").lower() for o in origins]:
+        # No list yet: pages on the developer's own machine, so a snippet
+        # can be tried before the site is live, and no real website.
+        listed = (
+            origin in [o.rstrip("/").lower() for o in origins] if origins
+            else _is_local_origin(origin)
+        )
+        if not is_self and not listed:
             raise HTTPException(403, "origin not allowed for this key")
     return row
 
@@ -4582,14 +4784,31 @@ _dep_limiter = _SlidingLimiter(
 _ip_limiter = _SlidingLimiter(
     int(os.environ.get("PUBLIC_SESSION_RATE_PER_IP_PER_MIN", "5"))
 )
+_ip_hour_limiter = _SlidingLimiter(
+    int(os.environ.get("PUBLIC_SESSION_RATE_PER_IP_PER_HOUR", "30")), window_s=3600.0
+)
+_login_limiter = _SlidingLimiter(10)
+_pdf_limiter = _SlidingLimiter(20)  # rendering a PDF is CPU-bound
 
 
 def _client_ip(request: Request) -> str:
-    # First X-Forwarded-For hop when a reverse proxy fronts the engine.
-    # Spoofable by a direct caller, which is acceptable: the per-IP limit
-    # is a second dimension, the per-deployment limit still holds.
-    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    return fwd or (request.client.host if request.client else "unknown")
+    """The caller's address, from the connection. X-Forwarded-For is only
+    believed when our own reverse proxy wrote it: the server is on https
+    (which this app never speaks itself) and the peer is on this machine or
+    its private network. Each proxy appends the address it saw, so the
+    caller's own entries are on the left and never read. ARYA_PROXY_HOPS is
+    how many proxies stand in front (2 for a CDN before Caddy)."""
+    peer = request.client.host if request.client else "unknown"
+    if not os.environ.get("PUBLIC_BASE_URL", "").startswith("https://"):
+        return peer
+    try:
+        if ipaddress.ip_address(peer).is_global:
+            return peer
+    except ValueError:
+        return peer
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",")]
+    n = max(1, int(os.environ.get("ARYA_PROXY_HOPS") or 1))
+    return (hops[-n] if len(hops) >= n else hops[0]) or peer
 
 
 async def _record_refusal(deployment_id, reason: str) -> None:
@@ -4617,7 +4836,11 @@ async def public_start_session(
 ):
     # Per-IP throttle first: it needs no key lookup, so hammering with an
     # invalid key never reaches the database at all.
-    if not _ip_limiter.allow(_client_ip(request)):
+    # The WhatsApp bridge is exempt: every customer arrives from its address,
+    # and it proves itself with a token.
+    bridge = visitors.is_bridge_request(request.headers.get("x-arya-bridge-token"))
+    ip = _client_ip(request)
+    if not bridge and not (_ip_limiter.allow(ip) and _ip_hour_limiter.allow(ip)):
         raise HTTPException(
             429, "too many call attempts from this address, slow down"
         )
@@ -4635,7 +4858,6 @@ async def public_start_session(
     # Only a bridge may name the customer. A browser that posts channel
     # fields without the bridge token gets a plain widget session, not a
     # refusal: refusing would tell a probe exactly which header it lacks.
-    bridge = visitors.is_bridge_request(request.headers.get("x-arya-bridge-token"))
     if req and (req.channel or req.external_user_id) and not bridge:
         logger.warning(
             "public session carried channel fields without the bridge token;"
@@ -4704,6 +4926,8 @@ async def public_itinerary(artifact_id: uuid.UUID, request: Request):
     )
     if row is None:
         raise HTTPException(404, "unknown itinerary for this key")
+    if _link_expired(row["updated_at"]):
+        raise HTTPException(410, "this itinerary link has expired")
     return {
         "artifact_id": str(artifact_id),
         "title": row["title"],
@@ -4730,7 +4954,7 @@ async def public_end_session(conversation_id: uuid.UUID, request: Request):
     # every embedded caller who pressed End landed in the unclassified
     # bucket, which made the Insights endings card read as mostly unknown.
     await pool.execute(
-        "UPDATE conversations SET metadata ="
+        "UPDATE conversations SET ended_at = COALESCE(ended_at, now()), metadata ="
         " COALESCE(metadata, '{}'::jsonb) || '{\"ended_reason\":"
         " \"user_ended\"}'::jsonb WHERE id = $1",
         conversation_id,
@@ -4798,7 +5022,10 @@ async def embed_page(public_key: str):
             "This assistant is unavailable.</body>",
             status_code=404,
         )
-    origins = " ".join(json.loads(row["allowed_origins"]))
+    # The same rule as _resolve_pk: no list means local test pages only.
+    origins = " ".join(json.loads(row["allowed_origins"])) or (
+        "http://localhost:* http://127.0.0.1:*"
+    )
     page = config.BACKEND_DIR.parent / "frontend" / "dist" / "widget" / "widget.html"
     if not page.is_file():
         return HTMLResponse("widget not built", status_code=503)
@@ -4808,12 +5035,43 @@ async def embed_page(public_key: str):
         headers={
             "Cache-Control": "no-store",  # revocation must bite instantly
             "Referrer-Policy": "no-referrer",
-            # Empty allowlist = dev mode: any site may frame it.
-            "Content-Security-Policy":
-                f"frame-ancestors 'self' {origins}" if origins
-                else "frame-ancestors *",
+            "Content-Security-Policy": f"frame-ancestors 'self' {origins}",
         },
     )
+
+
+def _page_csp() -> str:
+    """The builder page's policy: scripts only from this server, plus the
+    inline theme script in index.html, allowed by its hash. connect-src is
+    open because LiveKit's address is per install and not known here."""
+    index = config.BACKEND_DIR.parent / "frontend" / "dist" / "index.html"
+    html = index.read_text() if index.is_file() else ""
+    hashes = "".join(
+        " 'sha256-%s'" % base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
+        for s in re.findall(r"<script>(.*?)</script>", html, re.DOTALL)
+    )
+    return (
+        f"default-src 'self'; script-src 'self'{hashes}; worker-src 'self' blob:;"
+        " style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:;"
+        " font-src 'self' data:; media-src 'self' blob: data:;"
+        " connect-src 'self' ws: wss: http: https:; object-src 'none';"
+        " base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+    )
+
+
+_PAGE_CSP = _page_csp()
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    """Defaults for every response. A route that sets its own (the widget
+    page's frame-ancestors, the itinerary's stricter policy) keeps them."""
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if resp.headers.get("content-type", "").startswith("text/html"):
+        resp.headers.setdefault("Content-Security-Policy", _PAGE_CSP)
+    return resp
 
 
 # Added AFTER CORSMiddleware -> runs OUTSIDE it (Starlette: last added is
@@ -4831,8 +5089,7 @@ if RUNTIME_ONLY:
     # widget assets, the loader, and the public API. The builder SPA is
     # not mounted at all, so a public engine exposes no builder to find.
     # Admin /api/* stays available to the token holder (that is how
-    # agents are pushed/imported onto an engine); the boot guard in
-    # lifespan refuses to start without ARYA_ADMIN_TOKEN.
+    # agents are pushed/imported onto an engine).
     @app.get("/arya-widget.js")
     async def loader_js():
         from fastapi.responses import FileResponse

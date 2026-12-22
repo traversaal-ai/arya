@@ -167,9 +167,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS artifacts_conv_kind_uniq
 -- list. In Postgres rather than a data/*.json file because the worker
 -- rewrites rows (OAuth token refresh) while the API and other call
 -- subprocesses read them: a per-row UPDATE is atomic, a whole-file replace
--- is last-writer-wins. `secret` is plaintext JSONB for now, the same posture
--- as keys.json and the deployments table (encryption is a deliberate
--- follow-up: add an encrypted column, backfill, drop this one).
+-- is last-writer-wins. `secret` holds a JSON string encrypted by
+-- secretbox.py; read and write it only through that module, and never match
+-- on it in SQL.
 CREATE TABLE IF NOT EXISTS connections (
     id TEXT PRIMARY KEY,
     type TEXT NOT NULL,
@@ -211,8 +211,7 @@ CREATE INDEX IF NOT EXISTS tool_events_created_idx
 -- The deployment stays the unit of publication: it owns the pk_ key, the
 -- caps and the agent, so a channel is "this published agent also answers
 -- on this number" and inherits every quota and gate the widget has.
--- `secret` is plaintext JSONB, the same posture as connections.secret and
--- keys.json (encryption is a deliberate follow-up for all three at once).
+-- `secret` is encrypted by secretbox.py, like connections.secret.
 CREATE TABLE IF NOT EXISTS channels (
     id TEXT PRIMARY KEY,
     deployment_id UUID NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,

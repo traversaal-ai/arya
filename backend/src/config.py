@@ -21,6 +21,7 @@ import pathlib
 import re
 
 import catalog
+import secretbox
 
 logger = logging.getLogger("config")
 
@@ -165,10 +166,7 @@ def s3_config() -> dict:
 # ─── keys ────────────────────────────────────────────────────────────────────
 
 def load_keys() -> dict:
-    try:
-        keys = json.loads(KEYS_PATH.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        keys = {}
+    keys = secretbox.read_file(KEYS_PATH, {})
     for name, env_var in KEY_ENV_VARS.items():
         if not keys.get(name) and os.environ.get(env_var):
             keys[name] = os.environ[env_var]
@@ -176,9 +174,9 @@ def load_keys() -> dict:
 
 
 def save_keys(patch: dict) -> dict:
-    """Merge non-empty values into keys.json; empty string deletes a key."""
-    DATA_DIR.mkdir(exist_ok=True)
-    keys = load_keys()
+    """Merge non-empty values into keys.json; empty string deletes a key.
+    Only what was saved here is written back, never an env fallback."""
+    keys = secretbox.read_file(KEYS_PATH, {})
     for name, value in patch.items():
         if name not in KEY_NAMES:
             continue
@@ -186,15 +184,8 @@ def save_keys(patch: dict) -> dict:
             keys[name] = value.strip()
         elif name in keys and value == "":
             del keys[name]
-    # Atomic write: a crash mid-write must never truncate keys.json (a
-    # corrupt file silently reads back as "no keys saved").
-    tmp = KEYS_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(keys, indent=2) + "\n")
-    # Owner-only: this file holds live provider keys in plaintext (the
-    # documented single-user tradeoff) — it should never be world-readable.
-    tmp.chmod(0o600)
-    tmp.replace(KEYS_PATH)
-    return keys
+    secretbox.write_file(KEYS_PATH, keys)
+    return load_keys()
 
 
 def key_status() -> dict:
@@ -204,8 +195,7 @@ def key_status() -> dict:
 
 
 def mask_secret(value: str) -> str:
-    """Redacted display form (first5…last5); short values degrade to a
-    two-character stub so nothing useful leaks.
+    """Redacted display form (…last4); a short value shows nothing at all.
 
     PRESENTATION ONLY — never a security boundary. Provider keys are
     genuinely secret (and this is all the UI ever sees of them), but a
@@ -216,7 +206,7 @@ def mask_secret(value: str) -> str:
     value = value or ""
     if not value:
         return ""
-    return f"{value[:5]}…{value[-5:]}" if len(value) > 12 else f"{value[:2]}…"
+    return f"…{value[-4:]}" if len(value) > 12 else "…"
 
 
 def masked_keys() -> dict:
@@ -275,8 +265,12 @@ def normalize_tools(cfg: dict) -> dict:
 
 
 def load_template(template_id: str) -> dict | None:
-    path = TEMPLATES_DIR / f"{template_id}.json"
-    if not path.is_file():
+    # Matched against what is really in the folder, never joined onto a
+    # path: "../../data/keys" once returned the stored provider keys.
+    path = next(
+        (p for p in TEMPLATES_DIR.glob("*.json") if p.stem == template_id), None
+    )
+    if path is None:
         return None
     cfg = normalize_tools(json.loads(path.read_text()))
     # Templates store only their role-specific preamble; the shared voice
@@ -322,13 +316,17 @@ def save_active(cfg: dict) -> None:
 
 # ─── saved agents (one JSON per created agent, under data/agents/) ──────────
 
-_ID_RE = re.compile(r"^[\w][\w.-]*$")  # also blocks path traversal in ids
+_ID_RE = re.compile(r"^[\w][\w.-]*\Z")  # also blocks path traversal in ids
 
 
 def _agent_path(agent_id: str) -> pathlib.Path | None:
     if not agent_id or not _ID_RE.match(agent_id):
         return None
     return AGENTS_DIR / f"{agent_id}.json"
+
+
+def valid_agent_id(agent_id: str) -> bool:
+    return _agent_path(agent_id) is not None and len(agent_id) <= 100
 
 
 def save_agent(cfg: dict) -> None:

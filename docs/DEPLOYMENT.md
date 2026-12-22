@@ -94,17 +94,16 @@ grep use_external_ip livekit.yaml     # confirm: use_external_ip: true
 # same host as the API, and Caddy routes the webhook path to the bridge.
 cat >> .env <<EOF
 ARYA_RUNTIME_ONLY=1
-ARYA_ADMIN_TOKEN=$(openssl rand -hex 24)
 PUBLIC_BASE_URL=https://$IP.sslip.io
 LIVEKIT_URL=wss://lk.$IP.sslip.io
 ARYA_WEBHOOK_BASE_URL=https://$IP.sslip.io
 EOF
 
 grep sslip .env               # confirm REAL addresses landed, not a literal IP placeholder
-grep ARYA_ADMIN_TOKEN .env    # COPY this value; the builder's push form needs it
+grep ARYA_ADMIN_TOKEN .env    # made by init.sh. COPY this value; the builder's push form needs it
 ```
 
-`docker-compose.yml` already passes all four variables through from `.env`; no compose edits are needed.
+`docker-compose.yml` already passes these variables through from `.env`; no compose edits are needed.
 
 ## 5. TLS with Caddy (the mic only works over HTTPS)
 
@@ -179,7 +178,7 @@ curl -s https://$IP.sslip.io/api/setup/status \
 
 ## 8. Deploy an agent from your laptop
 
-Local builder → agent → Preview → **Publish & deploy** → *Deploy to a live engine*: pick your saved engine from the dropdown (or, the first time, choose *Enter URL and token manually* and paste `https://<ip-dashes>.sslip.io` plus the admin token), fill **Websites allowed to embed** with the customer domains (empty = any site, dev only), then **Deploy to engine**.
+Local builder → agent → Preview → **Publish & deploy** → *Deploy to a live engine*: pick your saved engine from the dropdown (or, the first time, choose *Enter URL and token manually* and paste `https://<ip-dashes>.sslip.io` plus the admin token), fill **Websites allowed to embed** with the customer domains (empty = no website can embed it, only `localhost` test pages and the share link), then **Deploy to engine**.
 
 The share link and `<script>` snippet that appear now point at the engine and work on any website. Copy them right away: they are shown once. Tip: save the engine as a connection (Deployments → Source → Add engine) and it also appears in that dropdown, plus you get the engine's deployments, conversations and dashboard from your builder. Pushed documents re-ingest on the engine (a PDF takes a minute or two; knowledge answers may lag the very first calls). Re-deploying after local edits keeps the same key, so pasted snippets keep working.
 
@@ -214,7 +213,7 @@ Without a builder nearby, the same four steps are plain API calls with the admin
 
 | What you want to change | How |
 |---|---|
-| **The VM's IP** (it changed, or you moved to a static one) | Three places: run the **"The IP changed" recipe** just below this table on the VM; **in the builder**, the saved engine connection still holds the old URL, so remove and re-add it (Deployments → Source: that engine → Engine details → Remove, then Add engine with the new URL and the same admin token), or edit `base_url` in `backend/data/engines.json`, re-read on every call; **on customer websites**, pasted snippets and share links carry the old hostname and stop working, so deploy each agent to the engine again to render the new snippet (the public key is unchanged, only the host in it). This is exactly why a static IP is recommended for anything real |
+| **The VM's IP** (it changed, or you moved to a static one) | Three places: run the **"The IP changed" recipe** just below this table on the VM; **in the builder**, the saved engine connection still holds the old URL, so remove and re-add it (Deployments → Source: that engine → Engine details → Remove, then Add engine with the new URL and the same admin token); **on customer websites**, pasted snippets and share links carry the old hostname and stop working, so deploy each agent to the engine again to render the new snippet (the public key is unchanged, only the host in it). This is exactly why a static IP is recommended for anything real |
 | **Provider keys** (rotate an OpenAI key, add Groq, remove one) | Re-run the step 7 curl with the new values. An empty string (`"tavily":""`) removes a key; omitted fields stay untouched. Takes effect on the next call, no restart |
 | **The admin token** | Terminal only, there is deliberately no UI for it: run the **"Rotating the admin token" recipe** just below this table, then update the token wherever you push from |
 | **The agent's public key (pk_)** | In the builder: Deployments → Source: this engine → Manage → **Rotate key**. Every pasted snippet dies instantly (that is the point); the NEW share link and snippet are shown once, right there; copy them before leaving the screen |
@@ -287,7 +286,8 @@ admin token" until that is done.
 ## Before going live (checklist)
 
 - [ ] Static IP reserved and attached (not ephemeral)
-- [ ] **Allowed websites** locked to the real customer domains (never empty in production)
+- [ ] **Retention** decided: `ARYA_RETENTION_DAYS` in `.env` deletes calls and their logs after that many days (unset = kept forever)
+- [ ] **Allowed websites** locked to the real customer domains (while it is empty, no website can show the widget)
 - [ ] Call caps reviewed for the expected traffic (defaults: 3 concurrent, 100/day, 600 s per call; change via `PATCH /api/agents/<id>/deployment` or the builder)
 - [ ] Provider keys set on the engine and verified via `/api/setup/status`
 - [ ] The GitHub clone token deleted
@@ -355,7 +355,7 @@ file (`.env` and `backend/data` were never affected at all).
 | Keys curl "worked" but keys still missing | The request never parsed: missing Content-Type header, or run from PowerShell. Re-run with `-i` from WSL/the VM and expect `{"saved":true}` |
 | Call connects but SILENT audio | The UDP firewall rule (step 2) is missing, or `use_external_ip` is still false. Tunnels (ngrok, cloudflared) can never carry the audio |
 | Mic blocked in the browser | The page is not HTTPS; check Caddy got its certificate: `sudo journalctl -u caddy | tail` |
-| Engine refuses to boot | `ARYA_RUNTIME_ONLY=1` without `ARYA_ADMIN_TOKEN`; set the token (this guard is deliberate) |
+| Engine refuses to boot | No `ARYA_ADMIN_TOKEN` in `.env`; run `./scripts/init.sh`, which adds one (this guard is deliberate) |
 | Demo page "site can't be reached" at 0.0.0.0:5500 | Browse `http://localhost:5500` instead; 0.0.0.0 is the server's listen-address |
 | Build fails with `no space left on device`, and `df -h` shows space free again afterwards | The four app images unpack together and briefly need more than was free. Build them one at a time: `COMPOSE_PARALLEL_LIMIT=1 docker compose build`, then `docker compose up -d`. Still failing: grow the boot disk in the console, then on the VM run `lsblk` to confirm the root device, `sudo growpart /dev/sda 1` and `sudo resize2fs /dev/sda1`. Never run `docker volume prune` or `docker system prune --volumes`: they delete the database, Qdrant and uploaded documents. |
 

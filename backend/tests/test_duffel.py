@@ -383,6 +383,20 @@ async def test_flight_details_and_find_and_cancel(fake):
     assert "already cancelled" in again["say"]
 
 
+async def test_a_reference_alone_cancels_nothing(fake):
+    """On another call the caller also has to know the booking email."""
+    trip = (await duffel.do_search_flights(KEY, CONV, "London", "Lisbon", OUT, BACK))["machine"]["trip_id"]
+    await duffel.do_book_flight(KEY, CONV, trip, 1, [TRAVELLER], "tony@example.com", "+442080160508")
+    later = "another-call"
+    for conv, email in ((later, ""), (later, "other@example.com"), ("none", "")):
+        out = await duffel.do_cancel_flight(KEY, conv, "REF1", confirm=True, email=email)
+        assert "not the email this booking was made with" in out["say"], out["say"]
+        assert "tony@example.com" not in str(out)
+    assert not fake.orders[0].get("cancelled_at")
+    out = await duffel.do_cancel_flight(KEY, later, "REF1", confirm=True, email="Tony@Example.com ")
+    assert out["machine"]["cancelled"] and fake.orders[0]["cancelled_at"]
+
+
 async def test_hotels_use_test_coordinates_and_only_balance_rates(fake):
     out = await duffel.do_search_hotels(KEY, CONV, "Lisbon", OUT, BACK)
     _, _, body = next(r for r in fake.requests if r[1] == "/stays/search")

@@ -155,8 +155,8 @@ section 5.
 On the Share & embed screen, the deployment's **allowed websites** list
 controls who may use the key:
 
-- Empty list: any origin works. Fine for local testing, lock it down
-  before going live.
+- Empty list: only pages on your own machine (`http://localhost`, any port)
+  and the engine's share link work. Add the real site before going live.
 - Non-empty list: it must contain the page's exact origin, port included,
   e.g. `http://localhost:5500` or `https://www.customer-site.com`.
 

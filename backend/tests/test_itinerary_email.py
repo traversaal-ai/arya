@@ -48,11 +48,16 @@ def _live(email_via=COMPOSIO, tools=("COMPOSIO_MULTI_EXECUTE_TOOL",)):
 
 
 class _Pool:
+    counts = {"call_sends": 0, "call_others": 0, "to_address": 0, "by_agent": 0}
+
     def __init__(self, row):
         self.row = row
 
-    async def fetchrow(self, *_args):
-        return self.row
+    async def fetchrow(self, sql, *_args):
+        return self.counts if "FROM tool_events" in sql else self.row
+
+    async def execute(self, _sql, *args):
+        _Pool.recorded = args
 
 
 @pytest.fixture
@@ -177,7 +182,8 @@ def test_a_connector_owning_this_name_is_left_alone():
 
 
 async def test_a_mistyped_address_never_reaches_the_vendor(sent):
-    for bad in ("", "usama at example dot com", "nobody"):
+    for bad in ("", "usama at example dot com", "nobody", "a@example.com,b@example.com",
+                "a@example.com\nBcc: b@example.com", "a@localhost"):
         said = await mail.send(_live(), RUNTIME, bad)
         assert "not an email address" in said
     assert not sent
@@ -378,3 +384,24 @@ def test_public_base_ignores_anything_that_is_not_a_url(monkeypatch):
     assert mail.public_base() == "https://arya.example.com"
     monkeypatch.delenv("PUBLIC_BASE_URL")
     assert mail.public_base() == ""
+
+
+# ─── limits: nobody on a web call has proved who they are ───────────────────
+
+
+@pytest.mark.parametrize("counts,phrase", [
+    ({"call_sends": mail.MAX_SENDS_PER_CALL}, "as many times as it may"),
+    ({"call_others": mail.MAX_ADDRESSES_PER_CALL}, "as many times as it may"),
+    ({"to_address": mail.MAX_PER_ADDRESS_PER_DAY}, "several itineraries today"),
+    ({"by_agent": mail.MAX_PER_AGENT_PER_DAY}, "No more itineraries"),
+])
+async def test_a_send_over_a_limit_is_refused(sent, monkeypatch, counts, phrase):
+    monkeypatch.setattr(_Pool, "counts", {**_Pool.counts, **counts})
+    assert phrase in await mail.send(_live(), RUNTIME, "usama@example.com")
+    assert not sent
+
+
+async def test_a_send_is_recorded_without_the_address(sent):
+    await mail.send(_live(), RUNTIME, "usama@example.com")
+    assert "usama@example.com" not in json.dumps(_Pool.recorded, default=str)
+    assert "u***@example.com" in _Pool.recorded[5] and _Pool.recorded[6] is True

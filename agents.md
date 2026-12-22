@@ -33,7 +33,9 @@ scripts/init.sh        generates every local secret ONCE: .env, livekit.yaml,
                        seaweedfs-s3.json, backend/.env.local. All four are
                        gitignored (the repo ships no working credentials) and
                        none are overwritten if present - values are read back
-                       out of .env so a partial state regenerates consistently.
+                       out of .env so a partial state regenerates consistently
+                       (a secret added in a later version is appended). It also
+                       prints ARYA_ADMIN_TOKEN, the builder login.
                        If one goes missing, docker creates a DIRECTORY at the
                        bind-mount path and that service dies with a config
                        error; re-run the script. livekit.yaml also owns the
@@ -96,14 +98,49 @@ backend/
                        single memories can be edited or deleted, each checked
                        against that visitor's own listing first),
                        /embed/{pk} + arya-widget.js serve the widget with
-                       frame-ancestors from the allowlist, /agents/{id}/push
+                       frame-ancestors from the allowlist (an empty one
+                       means localhost pages only, never any site), /agents/{id}/push
                        exports an agent to an engine (import → publish →
-                       allowlist), /engines/* relay to SAVED engines with the
+                       allowlist; import keeps the upload limits and only
+                       replaces an existing agent with replace=1), /engines/* relay to SAVED engines with the
                        stored admin token so it never reaches the browser,
                        and /insights/summary aggregates calls, latency,
                        endings and eval scores. Revoked deployments read as
                        "not published" everywhere; unpublish and agent-delete
                        both cascade a revoke to every saved engine.
+    admin_auth.py      the admin lock. Every `/api` route on the `api` router
+                       needs ARYA_ADMIN_TOKEN and there is no open mode: the
+                       app will not start without it. Scripts and engines send
+                       X-Arya-Admin-Token; the browser trades the token at
+                       /api/admin/login for an HttpOnly cookie signed with it
+                       (7 days, rotating the token ends it), and a write that
+                       carries only the cookie must also be same-origin. New
+                       routes go on `api`; `open_rt` is for the few a stranger
+                       may call, and test_admin_gate.py lists them by name.
+                       No /docs pages; the schema is /api/openapi.json.
+    netguard.py        which addresses the server may connect to when a person
+                       typed the URL and the reply is shown back: public
+                       sites only for the website fetch, anything but cloud
+                       metadata for the model server check. Checked on the
+                       resolved address at every redirect; pass its transport
+                       to any new httpx client of that kind.
+    write_gate.py      a write tool runs only on its second identical call,
+                       after the agent spoke and the caller then answered.
+                       Wraps every connector write tool (and a router's
+                       execute tool, by slug) in connectors._gate_writes and
+                       the order desk's start_return. A new native tool that
+                       changes a real system must go through it too;
+                       tools.as_data() marks text from documents and the web.
+    redact.py          card, IBAN and account numbers cut to their last four
+                       before anything a caller said is stored or passed to
+                       a side service (messages, rag_events, tool_events,
+                       channel payloads, Mem0, embeddings, web search, the
+                       judge); the live speech, model and voice providers
+                       still hear the call. Also email() and phone() for log
+                       lines, and quiet_logs() at every process start. A new
+                       log line never carries a name, address or number.
+    secretbox.py       encryption at rest for stored credentials
+                       (ARYA_SECRET_KEY); see "Provider keys" below.
     providers.py       provider dispatch → AgentSession. Cascaded only:
                        "openai" = openai STT → LLM → TTS (one key);
                        "groq"   = Groq Whisper STT + Groq GPT-OSS 120B LLM
@@ -237,7 +274,7 @@ backend/
                        rendered day dicts, lay_out() for flat connector plan
                        items. Pure functions; invents no place.
     itinerary_email.py the written itinerary emailed AS THE PAGE. Reads the
-                       stored artifact, strips the JS-filled Download button,
+                       stored artifact, strips the on-page Download button,
                        adds a real PDF link when PUBLIC_BASE_URL is set, and
                        sends it through whichever live connector declares
                        `email_via` in the catalog. The 8 KB body never passes
@@ -271,7 +308,9 @@ backend/
                        tokens (mint/verify), user_id derivation, the bridge
                        token check, and the SQL that forgets one person
                        (messages, artifacts, tool_events, rag_events,
-                       conversations, channel rows). Pure, no FastAPI.
+                       conversations, channel rows), one deleted agent, or
+                       everything older than ARYA_RETENTION_DAYS. A new table
+                       with call data belongs in all three. No FastAPI.
     rag.py             extract (docling) → chunk → embed → Qdrant. Pure fns.
     website.py         fetch a business homepage (httpx, 8s cap) → plain text
                        (stdlib HTMLParser). Never raises; ok/error dicts.
@@ -295,7 +334,8 @@ frontend/src/
                        Owns PATHS, SCREEN_TITLES, NEEDS_CFG (screens that
                        cannot render without a config in flight) and the
                        sessionStorage persistence for cfg + publishFor.
-  api.js               fetch wrapper; ?api= overrides backend origin. Attaches
+  api.js               fetch wrapper, same-origin only (never make the backend
+                       address a URL parameter: it leaked the login). Attaches
                        err.status so callers can tell 404 from a dead backend.
   screens/ components/ Start is the scratch-vs-template chooser; IndustryPicker
                        + BusinessForm are the new-agent wizard; Options puts
@@ -416,16 +456,18 @@ read by the worker at the start of every job. Shape (see any template):
 Provider keys are **never** in this file - they live in `backend/data/keys.json`
 (`{"openai": "sk-…", "groq": "gsk_…", "gemini": "…", "serpapi": "…",
 "ares": "…", "tavily": "…", "mem0": "…"}`), written by `POST /api/setup/keys`
-(the UI shows them server-masked, `first5…last5`), with env-var fallbacks
+(the UI shows them server-masked, last 4 characters only), with env-var fallbacks
 (`OPENAI_API_KEY`, `GROQ_API_KEY`, `GOOGLE_API_KEY`, `SERPAPI_API_KEY`,
 `MEM0_API_KEY`). The `gemini` slot is the Gemini provider's single key,
 covering its STT, LLM and TTS.
 The same file holds `google_oauth_client_id` / `google_oauth_client_secret`
 (the OAuth app the Google Calendar connector signs in with; env fallbacks
 `GOOGLE_OAUTH_CLIENT_ID/SECRET`). Connector credentials themselves (tokens,
-sign-in grants) live in the Postgres `connections` table, plaintext JSONB
-for now (same posture as keys.json; an encrypted column is the planned
-follow-up), and `GET /api/agents/{id}/export` strips `connectors` from the
+sign-in grants) live in the Postgres `connections` table. All of it
+(keys.json, engines.json, `connections.secret`, `channels.secret`) is
+encrypted with `ARYA_SECRET_KEY` by `secretbox.py`: read and write those only
+through that module, and never filter on `secret` in SQL. Older plaintext
+values still open and are sealed at api startup. `GET /api/agents/{id}/export` strips `connectors` from the
 zip. Keep it that way: configs are shareable, keys are not.
 
 ## How to extend
@@ -455,7 +497,9 @@ metadata) and is announced to embedding host pages as an `arya:itinerary`
 DOM event (payload: id, url, title, stage, data) with a re-fetch endpoint
 at GET /api/public/v1/itinerary/{id}; a properly paginated PDF of any
 artifact is served at GET /api/artifacts/{id}/pdf (WeasyPrint, same HTML
-and print CSS as the page). There is
+and print CSS as the page). Itinerary links are public but stop working
+`ARYA_ITINERARY_LINK_DAYS` (180) after the last change, and the page is served
+under a policy that allows no script and nothing from another host. There is
 deliberately NO end_call tool: the model cannot end a session on any
 verbal cue. A call ends via the UI's End-call button, the worker's
 inactivity watchdog (`session.inactivity_timeout_s` in the config, default
@@ -482,8 +526,8 @@ the registry of TYPES: id, label, `auth` (none | bearer | api_key | oauth),
 `url_source` ("user" = typed in the Add dialog, "sidecar" = arya-mcp plus
 this entry's `path`, "fixed" = the entry's own
 `url`, e.g. Google's hosted Calendar MCP server), `transport`,
-`write_tools` (unchecked by default, "writes" badge, confirm-guarded
-against duplicate calls), a `prompt_block` appended to the system prompt
+`write_tools` (unchecked by default, "writes" badge, held
+until the caller answers, see write_gate.py), a `prompt_block` appended to the system prompt
 for every LIVE connector on a call ({name}, {purpose}, {account}), and
 `docs_hint`. A hosted vendor server with bearer auth is a catalog entry
 and nothing else. (2) The `connections` table is the user's INSTANCES,
@@ -499,7 +543,8 @@ attachment is `cfg["connectors"]` (shape above), edited on Options
 in agent.py runs BEFORE `Assistant(...)` so `has_tools` is true only when a
 connector delivered tools (gotcha 4) and duplicate tool names are filtered
 (a collision raises in `Agent.__init__`). Public (embed) sessions only get
-`public_tools`. Each MCP tool call lands in `tool_events`. An OAuth type
+`public_tools`, and never the free SQL tools of the Postgres connector
+(`connectors.NEVER_PUBLIC`). Each MCP tool call lands in `tool_events`. An OAuth type
 needs its app credentials in keys.json (see the catalog entry's
 `oauth.keys`); to add a second OAuth provider generalize on
 `oauth_provider`, the callback is already provider-agnostic. Web search is
@@ -556,8 +601,8 @@ to model one as the other. Three pieces. (1) A `channels` row hanging off
 a `deployments` row: the deployment owns the pk_ key, the caps and the
 public/visitor gating, so a channel session inherits all of it for free
 and `is_public_session` stays true by construction. Per-channel behaviour
-goes in `config` JSONB, credentials in `secret` JSONB (plaintext, same
-posture as connections). (2) A bridge process that owns the provider's
+goes in `config` JSONB, credentials in `secret` JSONB (encrypted by
+`secretbox.py`, like connections). (2) A bridge process that owns the provider's
 webhook and joins rooms as a data-only participant; it must run with
 network_mode: host (gotcha 1) and it starts sessions through
 `POST /api/public/v1/sessions` with `channel` set, never through a private
@@ -608,7 +653,7 @@ GOOGLE_API_KEY as the LLM and TTS (and streams, with interim results). The
 you ever touch that branch, do not "simplify" it to `google.STT`: the call
 would then demand service-account credentials Arya never collects, and
 keys.json has nowhere to put them (it stores one-line secrets, and
-mask_secret renders `first5…last5`).
+mask_secret renders `…last4`).
 
 **Swap the local models** - the config's `local` group, split by
 `local.backend`:
@@ -789,9 +834,11 @@ switch-back.
 
 **Scoping model (memory + documents)** - both are keyed to the agent's
 unique `id`. Documents: uploads carry `agent_id` (Postgres column + Qdrant
-chunk payload); retrieval filters `agent_id == <active> OR untagged` - an
-untagged doc (uploaded with no agent_id, e.g. via curl) is a **shared** doc
-visible to every agent. Memories: mem0 `agent_id` entity when
+chunk payload); retrieval filters `agent_id == <active> OR "*"`. A doc is
+shared with every agent only when uploaded with `agent_id=*` (API only, no
+UI for it); one uploaded with no agent_id is used by no agent. Until
+December 2026 untagged meant shared, so an install that relied on it has to
+upload those files again with `*`. Memories: mem0 `agent_id` entity when
 `memory.scope == "agent"` (the default; every template ships it). `"user"`
 shares memories across agents, but only for the same visitor id, and a
 widget or WhatsApp visitor gets a different id per agent, so it only takes
@@ -884,8 +931,10 @@ grounding rules when RAG is on).
 
 ## Verifying changes
 
-- API smoke: `curl localhost:8000/api/health`, `/api/agents/templates`,
-  `POST /api/conversations` returns `{token, ws_url, room}`.
+- API smoke: `curl localhost:8000/api/health`; then with
+  `-H "X-Arya-Admin-Token: $ARYA_ADMIN_TOKEN"` (from `.env`),
+  `/api/agents/templates`, and `POST /api/conversations` returns
+  `{token, ws_url, room}`.
 - Worker: `docker compose logs -f agent-worker` - look for
   `agent '<name>' provider=…` per call, then turn metrics lines.
 - Frontend build: `cd frontend && npm run build` (docker build does this too).

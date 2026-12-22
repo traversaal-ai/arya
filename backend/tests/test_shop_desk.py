@@ -15,6 +15,8 @@ import asyncio
 import os
 import pathlib
 import socket
+import time
+import types
 from urllib.parse import urlparse
 
 import pytest
@@ -363,9 +365,18 @@ async def test_a_return_is_written_once_and_then_refused(shop):
     # find the row from a previous run; the invariant is the second call.
     fns = _fns(tools_mod._shop_order_tools(_whatsapp(USAMA_PHONE)))
     await fns["find_orders"](None)
-    first = await fns["start_return"](
-        None, reason="test: door hinge cracked", item="the top load washer",
-        note="Photo shows a crack along the door hinge.")
+    said = []
+    call = types.SimpleNamespace(session=types.SimpleNamespace(
+        history=types.SimpleNamespace(items=said)))
+    ask = {"reason": "test: door hinge cracked", "item": "the top load washer",
+           "note": "Photo shows a crack along the door hinge."}
+    first = await fns["start_return"](call, **ask)
+    # Nothing is written until the customer has answered the read-back.
+    assert "Nothing has been done yet" in first or "already open" in first
+    said += [types.SimpleNamespace(role="assistant", created_at=time.time() + 1),
+             types.SimpleNamespace(role="user")]
+    if "already open" not in first:
+        first = await fns["start_return"](call, **ask)
     assert ("Return RET-" in first) or ("already open" in first)
     again = await fns["start_return"](
         None, reason="test: changed my mind", item="the top load washer")

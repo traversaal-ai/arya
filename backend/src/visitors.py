@@ -154,6 +154,58 @@ async def purge_conversation_rows(conn, conversation_id, room_name: str | None) 
     )
 
 
+async def purge_agent_rows(conn, agent_id: str) -> int:
+    """Every Postgres row an agent's calls left behind, and its channels
+    (which hold the number's credentials). The deployment row stays, revoked,
+    so its public key can never be issued again. Returns the call count."""
+    rows = await conn.fetch(
+        "SELECT id, room_name FROM conversations WHERE metadata->>'agent_id' = $1",
+        agent_id,
+    )
+    for r in rows:
+        await purge_conversation_rows(conn, r["id"], r["room_name"])
+    # Rows of calls whose conversation is already gone, or never had one.
+    for table in ("tool_events", "rag_events", "turn_metrics"):
+        await conn.execute(f"DELETE FROM {table} WHERE agent_id = $1", agent_id)
+    mine = "(SELECT id FROM deployments WHERE agent_id = $1)"
+    await conn.execute(
+        "DELETE FROM channel_events WHERE channel_id IN"
+        f" (SELECT id FROM channels WHERE deployment_id IN {mine})", agent_id,
+    )
+    await conn.execute(  # threads go with their channel
+        f"DELETE FROM channels WHERE deployment_id IN {mine}", agent_id
+    )
+    await conn.execute(
+        f"DELETE FROM session_refusals WHERE deployment_id IN {mine}", agent_id
+    )
+    return len(rows)
+
+
+# Old calls deleted per pass, so the first run on a big database is a series
+# of small ones instead of one long lock.
+RETENTION_BATCH = 500
+
+
+async def purge_expired_rows(pool, days: int) -> int:
+    """Delete calls, and the logs around them, older than `days`."""
+    old = "now() - make_interval(days => $1)"
+    rows = await pool.fetch(
+        "SELECT id, room_name FROM conversations"
+        f" WHERE COALESCE(ended_at, started_at) < {old}"
+        " ORDER BY started_at LIMIT $2", days, RETENTION_BATCH,
+    )
+    for r in rows:
+        async with pool.acquire() as conn, conn.transaction():
+            await purge_conversation_rows(conn, r["id"], r["room_name"])
+    for table, column in (
+        ("tool_events", "created_at"), ("rag_events", "created_at"),
+        ("turn_metrics", "created_at"), ("channel_events", "created_at"),
+        ("channel_threads", "updated_at"), ("session_refusals", "window_start"),
+    ):
+        await pool.execute(f"DELETE FROM {table} WHERE {column} < {old}", days)
+    return len(rows)
+
+
 async def forget_visitor_rows(pool, user_id: str) -> dict:
     """Delete every Postgres row about one visitor, atomically. Returns
     counts; a second call returns zeros. Channel thread and event rows are

@@ -42,12 +42,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
+import redact
 from mcp_tools import calcom, duffel, postgres_readonly
 
 logging.basicConfig(
     level=os.environ.get("ARYA_MCP_LOG_LEVEL", "INFO"),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+redact.quiet_logs()
 logger = logging.getLogger("arya-mcp")
 
 # Who may address this service, by Host header. The MCP SDK enforces this

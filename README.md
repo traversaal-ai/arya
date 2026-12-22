@@ -218,7 +218,10 @@ fails with a `bad interpreter` error.
 The repo ships no passwords or signing keys (it's public; anything
 committed here would be everyone's). This writes them for your machine
 into gitignored files (`.env`, `livekit.yaml`, `seaweedfs-s3.json`,
-`backend/.env.local`) and never overwrites existing ones. On Windows, run
+`backend/.env.local`) and never overwrites existing ones. The last thing it
+prints is your **admin token**: the app asks for it once, in the browser. It
+stays in `.env` as `ARYA_ADMIN_TOKEN` if you need it again. Updating from an
+older copy? Run the script once more; it only adds what is missing. On Windows, run
 it from the WSL/Git-Bash terminal you'll run Docker from.
 
 ### Step 3: Start everything
@@ -255,9 +258,11 @@ simply reports them as unavailable when they aren't running.
 ### Step 4: Open the app
 
 Go to **<http://localhost:8000>** in Chrome or Edge. Type that address
-yourself: the terminal prints `http://0.0.0.0:8000`, which is the server
+yourself (the terminal prints `http://0.0.0.0:8000`, which is the server
 saying "listening on every address" and is **not** something a browser can
-open. Same port, use `localhost`. You should see the Arya home page. (If the
+open; same port, use `localhost`). You should see the Arya home page. Paste
+the admin token from step 2 when it asks. The browser stays signed in for a
+week and never stores the token itself. (If the
 backend isn't up yet a warning note says so; give the build a minute and
 reload.)
 
@@ -299,7 +304,9 @@ number with [docs/CHANNELS.md](docs/CHANNELS.md), or host it publicly with
 ### Where do my keys go?
 
 Keys you paste in the UI are saved to **`backend/data/keys.json`** on your
-machine (this folder is gitignored; it can never end up in a repo). The
+machine, encrypted with the `ARYA_SECRET_KEY` in your `.env` (both are
+gitignored; neither can end up in a repo). Keep a copy of `.env`: without
+that key the saved ones cannot be read back and you enter them again. The
 agent reads that file at the start of every call, which is why a key you
 add in the UI works immediately: no restart, no `.env` editing, no
 environment variables to set.
@@ -347,11 +354,11 @@ text through the room.
 | `agent-worker` | The voice agent itself (LiveKit Agents, Python) | (none) |
 | `arya-mcp` | Arya's own MCP servers (the read-only Postgres connector) | 8020 (localhost only) |
 | `arya-whatsapp` | WhatsApp channel bridge: Meta's webhook in, a LiveKit room out | 8030 (localhost only) |
-| `postgres` | Conversations, transcripts, ingest queue | 5432 |
-| `qdrant` | Vector store for document search (RAG) | 6333 |
-| `seaweedfs` | Storage for uploaded documents | 8333, 8888 (browse them) |
-| `ollama` | Local embeddings + open-source chat model (Llama), the Ollama backend | 11434 |
-| `speaches` | Local speech-to-text (Whisper) **and** text-to-speech (Kokoro) for the open-source provider | 8010 |
+| `postgres` | Conversations, transcripts, ingest queue | 5432 (localhost only) |
+| `qdrant` | Vector store for document search (RAG) | 6333 (localhost only) |
+| `seaweedfs` | Storage for uploaded documents | 8333, 8888 (browse them; localhost only) |
+| `ollama` | Local embeddings + open-source chat model (Llama), the Ollama backend | 11434 (localhost only) |
+| `speaches` | Local speech-to-text (Whisper) **and** text-to-speech (Kokoro) for the open-source provider | 8010 (localhost only) |
 
 ### The voice pipeline
 
@@ -477,8 +484,9 @@ the repo map, config schema, and how to add tools, templates, or providers.
 
 ## Security
 
-This is a **local, single-user developer tool**: no login, and provider keys
-are stored in plaintext in `backend/data/keys.json` (gitignored). Don't
+This is a **local, single-user developer tool**: one shared admin token, no
+user accounts or roles. Stored keys are encrypted with a key that sits in
+`.env` on the same machine, so guard that file. Don't
 expose port 8000 to the internet as-is; [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 covers what to change before you do.
 

@@ -1032,6 +1032,10 @@ async def test_build_toolsets_filters_public_dedupes_and_drops_dead(mcp_server):
     assert live[0]["row"]["id"] == "conn-live"
     # lookup_weather collides with the native tool and is dropped
     assert sorted(live[0]["tool_names"]) == ["cancel_order", "search_products"]
+    # The write tool the model gets is the one behind the caller's answer.
+    told = {t.info.name: t.info.raw_schema["description"] for t in toolsets[0].tools}
+    assert "two steps" in told["cancel_order"] and "two steps" not in told["search_products"]
+    assert "run in two steps" in connectors.prompt_block(live)
     assert connectors.owner_of("cancel_order", live) is live[0]
     assert connectors.owner_of("nope", live) is None
     for ts in toolsets:
@@ -1096,3 +1100,48 @@ async def test_build_toolsets_without_attachments_is_a_noop():
         {}, _StubPool([]), {}, is_public=False, taken_names=set(),
     )
     assert toolsets == [] and live == []
+
+
+async def test_a_public_session_never_gets_free_sql(monkeypatch):
+    """Ticking "allow in public" on a database used to hand any website
+    visitor run_query over every table."""
+    sql = ["list_tables", "describe_table", "run_query"]
+    row = {"id": "conn-db", "type": "postgres", "name": "db", "url": None,
+           "transport": "streamable_http", "status": "connected", "config": {},
+           "secret": {"dsn": "postgresql://u:p@h/d"},
+           "tools": [{"name": t} for t in sql]}
+    att = {"connection_id": "conn-db", "allowed_tools": list(sql),
+           "public_tools": list(sql)}
+    built = []
+
+    class Server:
+        def __init__(self, url, **kw):
+            built.append(kw["allowed_tools"])
+            raise RuntimeError("far enough")
+
+    monkeypatch.setattr(connectors.lk_mcp, "MCPServerHTTP", Server)
+    out = await connectors.build_toolsets(
+        {"connectors": [att]}, None, {}, is_public=True, taken_names=set(),
+        rows={"conn-db": row})
+    assert out == ([], []) and built == []
+    # The owner's own calls keep the tools.
+    with pytest.raises(RuntimeError, match="far enough"):
+        await connectors.build_toolsets(
+            {"connectors": [att]}, None, {}, is_public=False, taken_names=set(),
+            rows={"conn-db": row})
+    assert built == [sql]
+
+    # Saving the agent drops the tick too, so Preview does not promise it.
+    import api
+
+    class Pool:
+        async def fetch(self, _sql, *_a):
+            return [{"id": "conn-db", "type": "postgres", "tools": json.dumps(row["tools"])}]
+
+    async def get_pool(_dsn):
+        return Pool()
+
+    monkeypatch.setattr(api.db, "get_pool", get_pool)
+    cfg = {"connectors": [att]}
+    await api._prune_attachments(cfg)
+    assert att["public_tools"] == [] and att["allowed_tools"] == sql

@@ -214,6 +214,7 @@ def session(monkeypatch):
         api.config, "load_saved_agent", lambda aid: {"id": aid, "name": "Test"}
     )
     monkeypatch.setattr(api._ip_limiter, "limit", 0)
+    monkeypatch.setattr(api._ip_hour_limiter, "limit", 0)
     monkeypatch.setattr(api._dep_limiter, "limit", 0)
     client = TestClient(api.app)
 
@@ -275,7 +276,7 @@ def test_channel_fields_need_the_bridge_token(session):
 def mem0(monkeypatch):
     """The admin API with Mem0 faked: visitor v1 owns memories m1 and m2,
     anything else belongs to someone. Records what was changed."""
-    monkeypatch.delenv("ARYA_ADMIN_TOKEN", raising=False)
+    monkeypatch.setenv("ARYA_ADMIN_TOKEN", "test-admin")
     monkeypatch.setattr(api.config, "load_keys", lambda: {"mem0": "key"})
     calls = []
 
@@ -294,7 +295,7 @@ def mem0(monkeypatch):
     monkeypatch.setattr(api.memory, "list_for_user", listing)
     monkeypatch.setattr(api.memory, "delete_memory", delete)
     monkeypatch.setattr(api.memory, "update_memory", update)
-    return TestClient(api.app), calls
+    return TestClient(api.app, headers={"X-Arya-Admin-Token": "test-admin"}), calls
 
 
 def test_a_visitor_can_edit_and_delete_their_own_memory(mem0):

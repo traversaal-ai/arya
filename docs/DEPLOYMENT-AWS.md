@@ -96,16 +96,15 @@ grep use_external_ip livekit.yaml     # confirm: use_external_ip: true
 # Engine settings, appended to the .env that init.sh generated:
 cat >> .env <<EOF
 ARYA_RUNTIME_ONLY=1
-ARYA_ADMIN_TOKEN=$(openssl rand -hex 24)
 PUBLIC_BASE_URL=https://$IP.sslip.io
 LIVEKIT_URL=wss://lk.$IP.sslip.io
 EOF
 
 grep sslip .env               # confirm REAL addresses landed, not a literal IP placeholder
-grep ARYA_ADMIN_TOKEN .env    # COPY this value; the builder's push form needs it
+grep ARYA_ADMIN_TOKEN .env    # made by init.sh. COPY this value; the builder's push form needs it
 ```
 
-`docker-compose.yml` already passes all four variables through from `.env`; no compose edits are needed.
+`docker-compose.yml` already passes these variables through from `.env`; no compose edits are needed.
 
 ## 5. TLS with Caddy (the mic only works over HTTPS)
 
@@ -177,7 +176,7 @@ curl -s https://$IP.sslip.io/api/setup/status \
 
 ## 8. Deploy an agent from your laptop
 
-Local builder → agent → Preview → **Publish & deploy** → *Deploy to a live engine*: pick your saved engine from the dropdown (or, the first time, choose *Enter URL and token manually* and paste `https://<ip-dashes>.sslip.io` plus the admin token), fill **Websites allowed to embed** with the customer domains (empty = any site, dev only), then **Deploy to engine**.
+Local builder → agent → Preview → **Publish & deploy** → *Deploy to a live engine*: pick your saved engine from the dropdown (or, the first time, choose *Enter URL and token manually* and paste `https://<ip-dashes>.sslip.io` plus the admin token), fill **Websites allowed to embed** with the customer domains (empty = no website can embed it, only `localhost` test pages and the share link), then **Deploy to engine**.
 
 The share link and `<script>` snippet that appear now point at the engine and work on any website. Copy them right away: they are shown once. Tip: save the engine as a connection (Deployments → Source → Add engine) and it also appears in that dropdown, plus you get the engine's deployments, conversations and dashboard from your builder. Pushed documents re-ingest on the engine (a PDF takes a minute or two; knowledge answers may lag the very first calls). Re-deploying after local edits keeps the same key, so pasted snippets keep working.
 
@@ -193,7 +192,7 @@ The share link and `<script>` snippet that appear now point at the engine and wo
 
 | What you want to change | How |
 |---|---|
-| **The instance's IP** (it changed after a stop/start, or you moved to an Elastic IP) | Three places: run the ["The IP changed" recipe](#the-ip-changed-full-recipe) below on the instance; **in the builder**, the saved engine connection still holds the old URL, so remove and re-add it (Deployments → Source: that engine → Engine details → Remove, then Add engine with the new URL and the same admin token), or edit `base_url` in `backend/data/engines.json`, re-read on every call; **on customer websites**, pasted snippets and share links carry the old hostname and stop working, so deploy each agent to the engine again to render the new snippet (the public key is unchanged, only the host in it). This is exactly why an Elastic IP is recommended for anything real |
+| **The instance's IP** (it changed after a stop/start, or you moved to an Elastic IP) | Three places: run the ["The IP changed" recipe](#the-ip-changed-full-recipe) below on the instance; **in the builder**, the saved engine connection still holds the old URL, so remove and re-add it (Deployments → Source: that engine → Engine details → Remove, then Add engine with the new URL and the same admin token); **on customer websites**, pasted snippets and share links carry the old hostname and stop working, so deploy each agent to the engine again to render the new snippet (the public key is unchanged, only the host in it). This is exactly why an Elastic IP is recommended for anything real |
 | **Provider keys** (rotate an OpenAI key, add Groq, remove one) | Re-run the step 7 curl with the new values. An empty string (`"tavily":""`) removes a key; omitted fields stay untouched. Takes effect on the next call, no restart |
 | **The admin token** | Terminal only, there is deliberately no UI for it: run the ["Rotating the admin token" recipe](#rotating-the-admin-token-full-recipe) below, then update the token wherever you push from |
 | **The agent's public key (pk_)** | In the builder: Deployments → Source: this engine → Manage → **Rotate key**. Every pasted snippet dies instantly (that is the point); the NEW share link and snippet are shown once, right there; copy them before leaving the screen |
@@ -268,7 +267,8 @@ admin token" until that is done.
 
 - [ ] Elastic IP allocated and associated (not the auto-assigned one)
 - [ ] SSH (port 22) tightened from Anywhere to **My IP** in the security group (remember this disables the browser Connect button; keep the .pem)
-- [ ] **Allowed websites** locked to the real customer domains (never empty in production)
+- [ ] **Retention** decided: `ARYA_RETENTION_DAYS` in `.env` deletes calls and their logs after that many days (unset = kept forever)
+- [ ] **Allowed websites** locked to the real customer domains (while it is empty, no website can show the widget)
 - [ ] Call caps reviewed for the expected traffic (defaults: 3 concurrent, 100/day, 600 s per call; change via `PATCH /api/agents/<id>/deployment` or the builder)
 - [ ] Provider keys set on the engine and verified via `/api/setup/status`
 - [ ] The GitHub clone token deleted
@@ -337,7 +337,7 @@ file (`.env` and `backend/data` were never affected at all).
 | Call connects but SILENT audio | The security group is missing the UDP 50000-50100 rule (step 2), or `use_external_ip` is still false. Tunnels (ngrok, cloudflared) can never carry the audio |
 | Everything 502s from Caddy | The api container is down: `docker compose ps`, then `docker compose up -d`; read `docker compose logs api --tail 50` if it keeps exiting |
 | Mic blocked in the browser | The page is not HTTPS; check Caddy got its certificate: `sudo journalctl -u caddy | tail` |
-| Engine refuses to boot | `ARYA_RUNTIME_ONLY=1` without `ARYA_ADMIN_TOKEN`; set the token (this guard is deliberate) |
+| Engine refuses to boot | No `ARYA_ADMIN_TOKEN` in `.env`; run `./scripts/init.sh`, which adds one (this guard is deliberate) |
 | Whole engine went dark after a stop/start | The auto-assigned public IP changed; follow the "IP changed" row in the table above, or attach an Elastic IP so it never happens again |
 | Browser Connect button cannot reach the instance | Port 22 is restricted to My IP, which blocks AWS's Instance Connect service. Use `ssh -i key.pem ubuntu@<ip>` from your terminal, or temporarily widen the SSH rule |
 | Local-model calls get sluggish after heavy sustained use | t3a is a burstable type; check the CPU credit balance in the instance's Monitoring tab. Occasional calls are fine on credits; for sustained production load pick a non-burstable type (m6a.large or bigger) |

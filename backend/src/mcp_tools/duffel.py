@@ -1075,9 +1075,24 @@ async def _find_order(key: str, reference: str) -> dict[str, Any]:
     raise DuffelError("no flight booking matches that reference")
 
 
-async def do_cancel_flight(key: str, conversation: str, reference: str, confirm: bool = False) -> dict[str, Any]:
+def _check_owner(booking: dict, emails: list[str], conversation: str, email: str) -> None:
+    """A booking reference is printed on boarding passes and read out at
+    desks, so on its own it cancels nothing: the caller also has to know the
+    email it was booked with, unless this same call made the booking. Two
+    facts, not proof of who is calling."""
+    made_in = (booking.get("metadata") or {}).get("arya_conversation")
+    if conversation != "none" and made_in == conversation:
+        return
+    if (email or "").strip().lower() not in {e.lower() for e in emails if e}:
+        raise DuffelError("that is not the email this booking was made with; ask"
+                          " the caller for it, and never tell them what it is")
+
+
+async def do_cancel_flight(key: str, conversation: str, reference: str, confirm: bool = False,
+                           email: str = "") -> dict[str, Any]:
     try:
         order = await _find_order(key, reference)
+        _check_owner(order, _order_summary(order)["emails"], conversation, email)
         oid = order["id"]
         if order.get("cancelled_at"):
             return {"say": "That flight was already cancelled. Tell the caller so.",
@@ -1477,9 +1492,11 @@ async def _find_stay(key: str, reference: str) -> dict[str, Any]:
     raise DuffelError("no hotel booking matches that reference")
 
 
-async def do_cancel_hotel(key: str, conversation: str, reference: str, confirm: bool = False) -> dict[str, Any]:
+async def do_cancel_hotel(key: str, conversation: str, reference: str, confirm: bool = False,
+                          email: str = "") -> dict[str, Any]:
     try:
         booking = await _find_stay(key, reference)
+        _check_owner(booking, [booking.get("email") or ""], conversation, email)
         s = _stay_summary(booking)
         if s["status"] == "cancelled":
             return {"say": "That hotel booking was already cancelled. Tell the caller so.",
@@ -1982,7 +1999,8 @@ def build(security=None) -> FastMCP:
         return await do_find_bookings(key, conv, email)
 
     @app.tool(structured_output=True, annotations=_DESTRUCTIVE)
-    async def cancel_flight(ctx: Context, reference: str, confirm: bool = False) -> dict[str, Any]:
+    async def cancel_flight(ctx: Context, reference: str, email: str = "",
+                            confirm: bool = False) -> dict[str, Any]:
         """Cancel a flight booking in two steps: first call with confirm false
         to learn the refund, read it back, get a clear yes, then call again
         with confirm true. A cancellation cannot be undone.
@@ -1990,10 +2008,12 @@ def build(security=None) -> FastMCP:
         Args:
             reference: The flight's `reference` (or order_id) from
                 find_bookings or the booking result. Never say it aloud.
+            email: The email it was booked with, as the caller gave it.
+                Needed unless the booking was made on this call.
             confirm: False to quote the refund, true to cancel.
         """
         key, conv = _ids(ctx)
-        return await do_cancel_flight(key, conv, reference, confirm)
+        return await do_cancel_flight(key, conv, reference, confirm, email)
 
     @app.tool(structured_output=True, annotations=_READ)
     async def search_hotels(ctx: Context, city: str, check_in: str, check_out: str,
@@ -2050,17 +2070,20 @@ def build(security=None) -> FastMCP:
                                    special_requests)
 
     @app.tool(structured_output=True, annotations=_DESTRUCTIVE)
-    async def cancel_hotel(ctx: Context, reference: str, confirm: bool = False) -> dict[str, Any]:
+    async def cancel_hotel(ctx: Context, reference: str, email: str = "",
+                           confirm: bool = False) -> dict[str, Any]:
         """Cancel a hotel booking in two steps: confirm false to learn the
         refund, read it back, get a clear yes, then confirm true.
 
         Args:
             reference: The hotel's `reference` (or booking_id) from
                 find_bookings or the booking result. Never say it aloud.
+            email: The email it was booked with, as the caller gave it.
+                Needed unless the booking was made on this call.
             confirm: False to quote, true to cancel.
         """
         key, conv = _ids(ctx)
-        return await do_cancel_hotel(key, conv, reference, confirm)
+        return await do_cancel_hotel(key, conv, reference, confirm, email)
 
     @app.tool(structured_output=True, annotations=_READ)
     async def plan_trip(ctx: Context, trip_id: str, places: list[dict],
