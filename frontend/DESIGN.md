@@ -4,7 +4,7 @@ The builder, the share-link page and the embeddable widget follow the Arya landi
 
 ## Decisions
 
-1. **Type**: Geist for everything, Geist Mono for keys, snippets and ids, self-hosted through `@fontsource-variable` and registered as `"Geist Variable"` / `"Geist Mono Variable"` (the site inlines Google's static Geist as `'Geist'`; same face). Scale as tokens: `--fs-h1 40px` (52px on Home only), `--fs-h2 24px`, `--fs-h3 17px`, `--fs-body 15px`, `--fs-small 13px`, `--fs-meta 12.5px`. Headings weight 400 to 500, tracking -0.035em on h1, sentence case, no trailing period on page titles, `text-wrap: balance`. Body uses the site's `font-feature-settings: "ss01", "cv11"`.
+1. **Type**: Geist for everything, Geist Mono for keys, snippets and ids, self-hosted through `@fontsource-variable` and registered as `"Geist Variable"` / `"Geist Mono Variable"` (the site inlines Google's static Geist as `'Geist'`; same face). Scale as tokens: `--fs-h1 40px` (52px on Home only), `--fs-h2 24px` (guide pages; section titles inside a screen use `.section-h`, 20px, or 18px with `.sm`), `--fs-h3 17px`, `--fs-body 15px`, `--fs-small 13px`, `--fs-meta 12.5px`. Headings weight 400 to 500, tracking -0.035em on h1, sentence case, no trailing period on page titles, `text-wrap: balance`. Body uses the site's `font-feature-settings: "ss01", "cv11"`.
 2. **Colour**: green is the one accent. `--accent` (fill), `--accent-strong` (hover fill), `--accent-ink` (green as text, borders, marks). Status green merges into the brand ramp; red and warn take the site's invalid and error reds.
 3. **Surfaces**: paper canvas, no gradients. Panels white with a `--line` hairline. Selected and hover states use the sage wash and a green hairline, never a lift. Shadows only on floating things: dialogs, popovers, the widget panel, the orb glow.
 4. **Radius**: `--r-sm 10px` inputs and chips, `--r-md 18px` cards, notes, dialogs, `--r-lg 22px` feature cards and the Preview stack, `--r-pill 30px` buttons and tags.
@@ -13,7 +13,7 @@ The builder, the share-link page and the embeddable widget follow the Arya landi
 7. **Accent moments**: the lime band (`.card.primary`) for the one primary action on a screen; the green band (`.band.green`) for Deploy; industry tints (`.card-tint-*`) on saved-agent cards under a 55% white veil so text stays AA; the Preview stack in sand, sage, sky.
 8. **Motion**: the orb, dialog fade and widget morph stay; no card hover translate. Focus is the site's ring: 2px green outline, 3px offset.
 9. **Brand**: the hexagonal mark (`BrandMark.jsx`, currentColor) plus the lowercase "arya" wordmark on builder screens; mark plus agent name on the call screen. Favicon set from the site's `brand/`.
-10. **Icons**: lucide (same stroke language as the site's Phosphor set).
+10. **Icons**: lucide (same stroke language as the site's Phosphor set), always through `Icon.jsx`. No emoji in the interface.
 11. **Dark mode**: green-cast near-black paper, green fill one step lighter so white holds, green-as-text a mint, lime a dim olive band with a pale lime label. Builder-only; the site has no dark mode.
 12. **Orb and launcher**: default to a mid sage (`--orb-hi #6f9d82`), not the brand green, which mixes to mud through the gradient stops. Customers retint via `?accent=`.
 
@@ -50,4 +50,6 @@ Everything else is derived and documented in the token comments.
 - The widget imports this stylesheet whole. Do not rename `.callframe`, `.callroom`, `.messages`, `.input-area`, `.bigorb`, `.heroname`, `.herostate`, `.pm-row`, `.pm-bub`, `.link-chip*`, `.srccard*`, `.optcard*` or `.wgt*`, and keep `--level`, `--orb-size`, `--orb-accent`.
 - `src/loader/index.js` is token-less: its `DEFAULT_ACCENT`, panel colours and gradient anchor mirror `--orb-hi`, `--panel`, `--paper` and must be synced by hand.
 - Nothing under `src/call/` or the components the widget imports may import `src/api.js` (build guard).
+- Click and touch targets are at least 40px, 44px on touch screens. Where the visible control has to stay small (info button, chart toolbar), a `::after` extends the hit area. Citation chips inside a sentence are the one exception.
+- A link whose address comes from data goes through `safeLink` or `safeHref` (`src/safeHref.js`).
 - Contrast targets: 4.5:1 for text, 3:1 for glyphs on fills. Ratios in the token comments are against the surface named.

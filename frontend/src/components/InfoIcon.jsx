@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 /* Small ⓘ button that toggles an inline panel of help.
 
@@ -14,6 +14,10 @@ import { useEffect, useId, useRef, useState } from "react";
 export default function InfoIcon({ children, label = "More info" }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
+  const popRef = useRef(null);
+  // How far the panel has to move sideways to stay on screen. It opens from
+  // the icon's left edge, so an icon near the right side pushed it out.
+  const [shift, setShift] = useState(0);
   const panelId = useId();
 
   useEffect(() => {
@@ -32,6 +36,21 @@ export default function InfoIcon({ children, label = "More info" }) {
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const GAP = 12;
+    function place() {
+      const wrap = wrapRef.current?.getBoundingClientRect();
+      const pop = popRef.current;
+      if (!wrap || !pop) return;
+      const room = document.documentElement.clientWidth - GAP - pop.offsetWidth;
+      setShift(Math.round(Math.max(GAP, Math.min(wrap.left, room)) - wrap.left));
+    }
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
+
   return (
     <span className="info-wrap" ref={wrapRef}>
       <button
@@ -45,7 +64,14 @@ export default function InfoIcon({ children, label = "More info" }) {
         i
       </button>
       {open && (
-        <span className="info-pop" id={panelId} role="group" aria-label={label}>
+        <span
+          className="info-pop"
+          ref={popRef}
+          id={panelId}
+          role="group"
+          aria-label={label}
+          style={{ left: shift }}
+        >
           {children}
         </span>
       )}

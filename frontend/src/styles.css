@@ -186,8 +186,9 @@ p { text-wrap: pretty; }
 .brand-btn {
   background: none;
   border: none;
-  padding: 0;
-  margin: 0;
+  /* Grows the target to 44px without growing the topbar. */
+  padding: 8px 0;
+  margin: -8px 0;
   font: inherit;
   color: inherit;
   text-align: left;
@@ -323,6 +324,8 @@ p { text-wrap: pretty; }
 }
 .card-title { font-size: 16px; font-weight: 550; color: var(--ink); margin-bottom: 5px; letter-spacing: -0.01em; }
 .card-desc { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+/* Whose agent it is: the line that tells two similar cards apart. */
+.card-biz { font-size: 13.5px; font-weight: 500; color: var(--ink-soft); margin-bottom: 4px; }
 /* The one primary action on a screen: the site's lime band. */
 .card.primary {
   background: var(--lime);
@@ -347,8 +350,7 @@ p { text-wrap: pretty; }
   display: block;
   margin-bottom: 8px;
 }
-.label-opt { font-weight: 400; color: #7a7f76; margin-left: 4px; }
-[data-theme="dark"] .label-opt { color: var(--hint); }
+.label-opt { font-weight: 400; color: var(--hint); margin-left: 4px; }
 .req-star { color: var(--red-ink); margin-left: 2px; }
 .input, .textarea, .select {
   width: 100%;
@@ -363,8 +365,7 @@ p { text-wrap: pretty; }
   padding: 12px 14px;
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
-.input::placeholder, .textarea::placeholder { color: #8a8f86; }
-[data-theme="dark"] .input::placeholder, [data-theme="dark"] .textarea::placeholder { color: var(--hint); }
+.input::placeholder, .textarea::placeholder { color: var(--hint); }
 .input:hover, .textarea:hover, .select:hover { border-color: #b9bfb3; }
 .input:focus, .textarea:focus, .select:focus {
   background: var(--panel);
@@ -390,6 +391,8 @@ p { text-wrap: pretty; }
   border-radius: 14px;
   color: var(--green-ink);
 }
+/* The agent's instructions: prose, so it reads in the interface face. */
+.textarea.prompt { min-height: 300px; line-height: 1.6; }
 .hint { font-size: 13px; color: var(--hint); margin-top: 6px; line-height: 1.5; }
 .hint.warn { color: var(--warn-ink); }
 
@@ -504,7 +507,7 @@ p { text-wrap: pretty; }
 .btn.ghost:hover { border-color: var(--accent-ink); color: var(--accent-ink); background: var(--panel); }
 .btn.danger { background: var(--red); }
 .btn.danger:hover { background: var(--red-strong); }
-.btn.slim { padding: 8px 14px; font-size: 13.5px; }
+.btn.slim { min-height: 40px; padding: 8px 14px; font-size: 13.5px; }
 /* Button variants for the two coloured bands. */
 .btn.on-lime { background: #fbfdf4; border-color: #c9dba0; color: var(--on-lime); box-shadow: none; }
 .btn.on-lime:hover { background: #fff; border-color: var(--accent); color: var(--on-lime); }
@@ -579,6 +582,7 @@ details.adv { margin-top: 6px; }
 details.adv summary {
   display: inline-flex;
   align-items: center;
+  min-height: 40px;
   gap: 8px;
   font-size: 13.5px;
   color: var(--ink);
@@ -679,6 +683,7 @@ button.doc .doc-name { color: var(--green-ink); }
 .md h3 { font-family: var(--display); font-size: 18px; font-weight: 500; margin: 24px 0 8px; }
 .md p, .md li { font-size: 16px; color: var(--ink-soft); line-height: 1.65; }
 .md ul { margin: 8px 0; padding-left: 20px; }
+.md ol { margin: 8px 0; padding-left: 28px; }
 .md li + .md li { margin-top: 8px; }
 .md a { color: var(--green-ink); text-underline-offset: 4px; }
 .md a:hover { color: var(--green); }
@@ -694,10 +699,13 @@ button.doc .doc-name { color: var(--green-ink); }
 .md th, .md td { border: 1px solid var(--line); padding: 10px 12px; text-align: left; vertical-align: top; }
 .md thead th { background: var(--sage); font-weight: 600; color: var(--ink); }
 
-.doc-x { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 13px; }
+.doc-x { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 13px; min-width: 40px; min-height: 40px; }
 .doc-x:hover { color: var(--red-ink); }
 
 /* ─── call screen: orb-first two panes ─── */
+/* App-wide messages on the call screen, between the top bar and the panes. */
+.call-banner { flex: 0 0 auto; padding: 14px 18px 0; }
+.call-banner > :last-child { margin-bottom: 14px !important; }
 .call-cols {
   flex: 1;
   min-height: 0;
@@ -977,13 +985,13 @@ button.doc .doc-name { color: var(--green-ink); }
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 .chat-input:focus { border-color: var(--accent); background: var(--panel); box-shadow: 0 0 0 3px var(--accent-soft); }
-.chat-input::placeholder { color: #8a8f86; }
+.chat-input::placeholder { color: var(--hint); }
 .isend {
   background: var(--accent);
   border: none;
   color: var(--on-accent);
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -999,8 +1007,8 @@ button.doc .doc-name { color: var(--green-ink); }
 
 /* round icon buttons (mic toggle, end call, ⋮ menu) */
 .icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   border: 1px solid var(--line-2);
   background: var(--panel);
@@ -1026,7 +1034,7 @@ button.doc .doc-name { color: var(--green-ink); }
 .icon-btn.call:disabled { opacity: 0.55; cursor: default; }
 .icon-btn.big { width: 56px; height: 56px; }
 .icon-btn.big .ic { width: 22px; height: 22px; }
-.icon-btn.plain { width: 36px; height: 36px; border-color: var(--line-2); color: var(--ink); }
+.icon-btn.plain { width: 40px; height: 40px; border-color: var(--line-2); color: var(--ink); }
 .icon-btn.plain:hover { border-color: var(--accent-ink); color: var(--accent-ink); }
 .ic { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* filled by default for the ⋮ menu dots: outlined circles opt out */
@@ -1187,6 +1195,7 @@ button.doc .doc-name { color: var(--green-ink); }
   width: 16px;
   height: 16px;
   border-radius: 50%;
+  position: relative;
   border: 1px solid var(--line-2);
   background: var(--panel);
   color: var(--muted);
@@ -1200,6 +1209,8 @@ button.doc .doc-name { color: var(--green-ink); }
   padding: 0;
   line-height: 1;
 }
+/* A 40px target around the 16px circle; touch grows it further. */
+.info-btn::after { content: ""; position: absolute; inset: -12px; }
 .info-btn:hover { border-color: var(--accent-ink); color: var(--accent-ink); }
 .info-pop {
   position: absolute;
@@ -1208,6 +1219,7 @@ button.doc .doc-name { color: var(--green-ink); }
      boundary when the icon sits near the edge */
   left: 0;
   width: 300px;
+  max-width: calc(100vw - 24px);
   z-index: 20;
   text-align: left;
   font-size: 13px;
@@ -1231,7 +1243,7 @@ button.doc .doc-name { color: var(--green-ink); }
      it overflows the fixed width instead of breaking onto the next line. */
   overflow-wrap: anywhere;
 }
-.info-pop a { color: var(--accent-ink); }
+.info-pop a, .sub a, .hint a { color: var(--accent-ink); }
 .info-pop ol { margin: 6px 0 0; padding-left: 16px; }
 .info-pop ul { margin: 3px 0 0; padding-left: 14px; }
 .info-pop li { margin-bottom: 2px; }
@@ -1241,7 +1253,9 @@ button.doc .doc-name { color: var(--green-ink); }
 
 /* ─── citation chips (grounding evidence) ─── */
 .cite-wrap { margin-left: 0; }
-.chip-btn { cursor: pointer; background: var(--panel); font-family: var(--sans); }
+.chip-btn { cursor: pointer; background: var(--panel); font-family: var(--sans); min-height: 40px; }
+/* Chips inside transcript text keep their line height (see the touch rules). */
+.cite-wrap .chip-btn, .link-chip.chip-btn { min-height: 0; }
 .chip-btn:hover { border-color: var(--accent-ink); color: var(--accent-ink); }
 .cite-pop {
   /* chips live at the bottom of the scrolling transcript: open upward */
@@ -1489,7 +1503,7 @@ button.doc .doc-name { color: var(--green-ink); }
   flex-wrap: wrap;
 }
 .ins-filters .label { margin: 0; }
-.select.slim { width: auto; padding: 8px 30px 8px 14px; font-size: 13.5px; border-radius: var(--r-pill); background-color: var(--panel); }
+.select.slim { width: auto; min-height: 40px; padding: 8px 30px 8px 14px; font-size: 13.5px; border-radius: var(--r-pill); background-color: var(--panel); }
 /* Date inputs borrow .select's pill look, but the 30px right padding is
    space reserved for a <select> chevron they don't have: it read as a
    dead gap after the native calendar icon. */
@@ -1897,15 +1911,6 @@ input[type="date"].select.slim { padding-right: 10px; }
     align-items: center;
   }
 
-  /* The brand navigates home (and guards an unsaved build), so it is a real
-     control at 29px tall. Grow the hit box into the topbar's existing padding
-     rather than the box itself: min-height here would push the whole topbar
-     down by 15px for no visual gain. */
-  .brand-btn {
-    padding: 8px 0;
-    margin: -8px 0;
-  }
-
   /* The card is the real target: the whole .opt is clickable and its title
      is a label: but anyone aiming at the control itself had 13px to hit. */
   .opt input[type="radio"],
@@ -1918,12 +1923,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   /* The ⓘ is 16px by design: it sits inline in a card title, and growing the
      circle would wreck that line. Extend the hit area past the visual instead:
      16px + 14px on every side = 44px. */
-  .info-btn {
-    position: relative;
-  }
   .info-btn::after {
-    content: "";
-    position: absolute;
     inset: -14px;
   }
 
@@ -1931,8 +1931,11 @@ input[type="date"].select.slim { padding-right: 10px; }
      case WCAG 2.5.8 exempts from target sizing: so they target the 24px AA
      floor comfortably rather than 44px, which would turn every inline
      citation into a full-height pill and break the reading line. */
-  .chip-btn {
+  .cite-wrap .chip-btn,
+  .link-chip.chip-btn {
     min-height: 32px;
+  }
+  .chip-btn {
     padding: 8px 14px;
   }
 }
@@ -2638,7 +2641,6 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .voice-row { display: flex; align-items: center; gap: 10px; }
 .voice-row .select { flex: 1; min-width: 0; }
 .voice-preview { display: inline-flex; align-items: center; gap: 8px; flex: none; }
-.voice-play { width: 36px; height: 36px; }
 .voice-play.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .voice-play .ic { width: 16px; height: 16px; }
 .voice-note { margin-top: 0; }
@@ -2779,7 +2781,7 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 /* Share link: the orb alone on paper, the name a little larger. */
 .embed-hero .heroname { font-size: 24px; }
 /* Widget frame: hairline chrome button, docked header divider in sage. */
-.wgt .wgt-chrome .icon-btn.plain { width: 32px; height: 32px; }
+.wgt .wgt-chrome .icon-btn.plain { width: 40px; height: 40px; }
 .wgt.docked .wgt-hero { background: var(--paper); }
 @media (max-width: 760px) {
   .voicehero.stack { background: var(--paper); }
@@ -2808,21 +2810,21 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 /* The range row is the last control; whatever follows it (cards, charts,
    the empty-window note, the spinner) starts the same 18px below it on
    every tab, matching the gap above the row. */
+.range-controls .label { margin: 0; }
 .range-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
 .range-presets { display: flex; gap: 6px; flex-wrap: wrap; }
 .range-presets .chip.on { color: var(--accent-ink); border-color: var(--accent-line); background: var(--accent-wash); }
 .range-step { display: flex; gap: 2px; }
-/* One control height across the row: the chips set it (12.5px text, 7px
-   padding), the arrows and the Granularity select follow instead of
-   borrowing the taller first-row select size. */
-.range-step .icon-btn { width: 30px; height: 30px; font-size: 16px; line-height: 1; }
-.range-controls .select.slim { padding: 5px 28px 5px 13px; font-size: var(--fs-meta); line-height: 1.55; min-height: 0; }
+/* One control height across the row, 40px: chips, arrows and the
+   Granularity select. */
+.range-step .icon-btn { font-size: 16px; line-height: 1; }
+.range-controls .select.slim { padding: 5px 28px 5px 13px; font-size: var(--fs-meta); line-height: 1.55; min-height: 40px; }
 .range-step .icon-btn:disabled { opacity: 0.4; cursor: default; }
 
 /* The line above the Conversations list: the count, or the chart slice it
    is narrowed to with the chip that clears it. */
 .trend-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-soft); margin: 0 0 10px; }
-.trend-filter .chip-btn { padding: 1px 8px; }
+.trend-filter .chip-btn { padding: 1px 12px; }
 
 /* ── Errors and Open now cards (same .stat markup as the other cards) ── */
 .stat.warn .stat-num { color: var(--warn-ink); }
@@ -2850,6 +2852,7 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
   border: 0;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
+  min-height: 42px;
   padding: 9px 0 10px;
   white-space: nowrap;
   cursor: pointer;
@@ -2885,7 +2888,14 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .trend-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
 /* The chart-type switch: line, bars, totals (counts only), table. One
    pill, icon buttons, the open one in the accent wash. */
-.trend-view { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.trend-view { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; }
+.trend-view button:first-child { border-radius: 999px 0 0 999px; }
+.trend-view button:last-child { border-radius: 0 999px 999px 0; }
+/* The toolbar stays small beside the chart; its hit areas are 40px tall,
+   and 40px wide on touch. */
+.trend-view button, .trend-btn { position: relative; }
+.trend-view button::after, .trend-btn::after { content: ""; position: absolute; inset: -10px 0; }
+@media (pointer: coarse) { .trend-view button, .trend-btn { min-width: 40px; } }
 .trend-view button {
   font: inherit;
   display: inline-flex;
@@ -2924,6 +2934,8 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
   color: var(--muted);
   cursor: pointer;
 }
+.trend-expand { position: relative; }
+.trend-expand::after { content: ""; position: absolute; inset: -8px; }
 .trend-expand:hover { color: var(--ink); background: var(--panel-2); }
 .trend-expand:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .trend-expand .trend-ic { width: 14px; height: 14px; }
