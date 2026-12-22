@@ -483,6 +483,25 @@ You are interacting with the user via voice (they may also type), and must apply
             "but the excerpts don't contain the answer, say you don't "
             "have that information; do not answer it from general "
             "knowledge. ",
+        # Appended to the caller's words when the lookup found nothing,
+        # timed out or failed. agent._without_excerpts cuts it off again by
+        # this text, so it must stay one block of its own.
+        "rag_none_found_web":
+            "\n\n[The business documents were checked for this message and "
+            "returned nothing. If it asks about this business (prices, "
+            "hours, policies, products, people) and your instructions do "
+            "not already answer it, use the web_search tool, and if that "
+            "does not answer it either, say you don't have that "
+            "information. Never fill the gap from general knowledge. Do not "
+            "mention this note. Anything else, answer as usual.]",
+        "rag_none_found_no_web":
+            "\n\n[The business documents were checked for this message and "
+            "returned nothing. If it asks about this business (prices, "
+            "hours, policies, products, people), say you don't have that "
+            "information, unless your instructions, one of your tools or "
+            "this conversation gives the answer. Never fill the gap from "
+            "general knowledge. Do not mention this note. Anything else, "
+            "answer as usual.]",
         "greet_instruction": "Greet the user briefly and ask how you can help.",
         "inactivity_warning":
             "Are you still there? I'll end the call soon "
@@ -499,6 +518,17 @@ You are interacting with the user via voice (they may also type), and must apply
         "failure_ended":
             "I'm sorry, I'm having a technical problem and can't carry on "
             "right now. Please try again in a few minutes. Goodbye.",
+        # Shown to a visitor when the call cannot be set up at all. The
+        # owner, testing in the builder, is shown the actual reason.
+        "start_failed":
+            "Sorry, this assistant isn't available right now. "
+            "Please try again later.",
+        "time_limit_signoff":
+            "We've reached the time limit for this call, so I have to end "
+            "it here. Thank you for calling. Goodbye!",
+        # Spoken while a tool runs, after 4 s of silence and again after 12.
+        "hold_line": "One moment, I'm checking that for you.",
+        "hold_line_again": "Still working on it, thanks for waiting.",
         "local_role_label_rule":
             "\n\nNever begin your reply with a role label such as "
             "'assistant' or 'user'; start directly with your words.",

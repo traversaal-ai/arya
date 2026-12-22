@@ -1,4 +1,5 @@
 """What the caller hears when a model stage fails, and how the call ends.
+Also refuse(), for a call that cannot start at all.
 
 Without this a failed language model, speech to text or voice leaves the
 caller in silence: the SDK retries, reports the error as an event, and after
@@ -38,6 +39,8 @@ MAX_TOTAL = 4
 SETTLE_S = 0.7
 # Tenths of a second to wait for a gap before asking the caller to repeat.
 QUIET_WAIT_TICKS = 300
+# How long refuse() waits for the caller to join before giving up on them.
+JOIN_S = 20.0
 # How long on-screen words stay before the room closes under them.
 SCREEN_S = 8.0
 # Upper bound on speaking the last line; a voice that hangs must not hold the
@@ -60,6 +63,27 @@ async def show_on_screen(room, text: str) -> bool:
     except Exception as e:
         logger.warning(f"could not show a message to the caller: {e}")
         return False
+
+
+async def refuse(ctx, text: str, *, record, screen_s: float = SCREEN_S,
+                 join_s: float = JOIN_S) -> None:
+    """A call that cannot start (no agent, no key): say so on the caller's
+    screen and close the room, instead of leaving them in an empty one.
+    There may be no voice to say it with, so it is always text."""
+    try:
+        await ctx.connect()
+        await asyncio.wait_for(ctx.wait_for_participant(), join_s)
+        # The page subscribes to the transcript just after it joins.
+        await asyncio.sleep(min(1.0, screen_s))
+        await show_on_screen(ctx.room, text)
+    except Exception as e:
+        logger.warning(f"could not tell the caller why the call failed: {e}")
+    with contextlib.suppress(Exception):
+        await record()
+    await asyncio.sleep(screen_s)
+    with contextlib.suppress(Exception):
+        await ctx.delete_room()
+    ctx.shutdown(reason="call could not start")
 
 
 class CallGuard:

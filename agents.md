@@ -259,6 +259,9 @@ backend/
                        Built only when both halves are live, and it appends
                        its own instruction line because a catalog prompt
                        block cannot know whether it exists.
+    call_failure.py    what the caller hears when a model fails or a call
+                       cannot start, and how that call ends.
+    hold_line.py       "one moment" while a slow tool runs.
     config.py          templates, active config, keys, env endpoints,
                        validation, prompt generation (deterministic template).
     memory.py          hosted Mem0: recall at session start (2s timeout),
@@ -391,8 +394,13 @@ read by the worker at the start of every job. Shape (see any template):
                                             // "agent" until visitors are
                                             // identified across agents
               "max_writes_per_call": 20 },
-  "rag": { "enabled": false, "embedding_profile": "nomic" | "openai",
-           "top_k": 5, "query_context_turns": 1, "min_score": null,
+  "rag": { "enabled": false,
+           "embedding_profile": "openai" | "nomic",  // templates ship "openai", which needs
+                                             // no local service; missing = "nomic"
+           "top_k": 5, "query_context_turns": 1,
+           "min_score": null,                // null = the embedding profile's own cut-off
+                                             // (catalog); 0 = keep everything
+           "chunk_size": 1800, "chunk_overlap": 200,  // optional; overlap must be smaller
            "timeout_s": 2.0, "ocr": "auto" },
   "business": { "business_name": "…", "industry": "…", "agent_purpose": "…",
                 "website": "…", "website_context": "…" },  // wizard answers; website_context
@@ -449,10 +457,24 @@ at GET /api/public/v1/itinerary/{id}; a properly paginated PDF of any
 artifact is served at GET /api/artifacts/{id}/pdf (WeasyPrint, same HTML
 and print CSS as the page). There is
 deliberately NO end_call tool: the model cannot end a session on any
-verbal cue. Calls end only via the UI's End-call button or the worker's
+verbal cue. A call ends via the UI's End-call button, the worker's
 inactivity watchdog (`session.inactivity_timeout_s` in the config, default
-180 s - warning 30 s before the cutoff, then a sign-off and room delete);
-the frontend just reacts to the disconnect.
+180 s - warning 30 s before the cutoff, then a sign-off and room delete),
+the deployment's `max_session_seconds` (checked first, so a caller who keeps
+talking is held to it too), or a model that keeps failing; the frontend just
+reacts to the disconnect.
+
+**When something fails, the caller is told** - `call_failure.py`. `CallGuard`
+(attached before `session.start`) speaks `prompt_blocks.failure_retry` on the
+first failed turn and `failure_ended` on the second in a row, then deletes
+the room; when the voice is what failed, the line goes to the screen on
+`lk.transcription`. `refuse()` does the same for a call that cannot start:
+no active agent, an agent file that will not load, a missing key
+(`config.start_problems`) or a crash in setup. The owner sees the reason, a
+visitor sees `start_failed`. A call never falls back to a template:
+`config.active_agent()` is for calls, `load_active()` is for screens. All of
+these end as `ended_reason: "error"`. `hold_line.py` says `hold_line` when a
+tool has kept the caller in silence for 4 s, and `hold_line_again` 12 s later.
 
 **Add a connector (MCP)** - three layers, do not mix them up. (1) The
 `connectors` catalog (catalog.py SEEDS, `PUT /api/catalogs/connectors`) is
@@ -813,7 +835,9 @@ grounding rules when RAG is on).
 7. **Never block the turn**: RAG has a hard 2s timeout; memory recall 2s;
    memory writes and transcript persistence are fire-and-forget with
    exceptions swallowed. Keep that property for anything you add to the
-   hot path.
+   hot path. A lookup that finds nothing or fails adds a note to the
+   caller's message (`rag_none_found_*`), so the model says it does not know
+   instead of guessing; `_without_excerpts` cuts it off again.
 8. **E2EE off** in any external LiveKit client (meet.livekit.io): with it
    on, the agent hears ciphertext and everything fails silently.
 9. **A channel bridge must wait for `arya.ready`.** The agent registers its
