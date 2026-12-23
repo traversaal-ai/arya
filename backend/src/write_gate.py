@@ -91,7 +91,7 @@ def is_read_name(name: str) -> bool:
             if word == "check" and parts[i + 1:i + 2] in (["in"], ["out"]):
                 return False
             return not any(a in ("and", "or", "then") and b in _OTHER_VERBS
-                           for a, b in zip(parts[i:], parts[i + 1:]))
+                           for a, b in zip(parts[i:], parts[i + 1:], strict=False))
         if word in _OTHER_VERBS:
             return False
     return False
