@@ -341,6 +341,24 @@ async def test_the_model_is_told_when_the_documents_gave_nothing(monkeypatch, we
     assert agent._without_excerpts(msg.text_content) == "What does a boiler service cost?"
 
 
+async def test_a_pin_is_masked_in_the_search_log_and_the_search(monkeypatch):
+    searched, logged = [], []
+
+    async def retrieve(query, *_a):
+        searched.append(query)
+        return []
+
+    monkeypatch.setattr(agent, "_retrieve", retrieve)
+    monkeypatch.setattr(agent, "_log_rag", logged.append)
+    ctx = llm.ChatContext.empty()
+    ctx.add_message(role="assistant", content="What is your PIN?")
+    msg = llm.ChatMessage(role="user", content=["it's 4 8 2 1"])
+    await _assistant(False).on_user_turn_completed(ctx, msg)
+    assert "4 8 2 1" not in searched[0] and "4 8 2 1" not in logged[0]["query"]
+    # The model that answers the caller still gets what they said.
+    assert agent._without_excerpts(msg.text_content) == "it's 4 8 2 1"
+
+
 # ── scoring after the call ───────────────────────────────────────────────
 
 

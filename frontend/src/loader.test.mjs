@@ -36,7 +36,9 @@ class El {
   appendChild(c) { this.children.push(c); return c; }
   attachShadow() { return (this.shadow = new El("shadow")); }
   addEventListener(type, fn) { this.handlers[type] = fn; }
+  focus() { focused = this; }
 }
+let focused = null;
 
 function page(attrs = { "data-arya-agent-key": "pk_test" }) {
   const script = new El("script");
@@ -60,6 +62,12 @@ function page(attrs = { "data-arya-agent-key": "pk_test" }) {
       querySelector: () => script,
       createElement: (t) => new El(t),
       body,
+      // The page sees the shadow host while focus is on anything inside it.
+      get activeElement() {
+        const host = body.children[0];
+        const inside = [p.button, p.iframe].includes(focused);
+        return focused && inside ? host : focused;
+      },
       dispatchEvent: (e) => heard.push(e),
     },
   };
@@ -71,7 +79,9 @@ function page(attrs = { "data-arya-agent-key": "pk_test" }) {
   const p = {
     window, body, heard, run, wrap, panel, button,
     get iframe() { return panel.children[0]; },
-    click: () => button.handlers.click(),
+    click: () => { focused = button; button.handlers.click(); },
+    key: (k) => body.children[0].handlers.keydown({ key: k }),
+    get focused() { return focused; },
     // A message as the browser would deliver it from the widget's iframe.
     say: (type, payload, over = {}) =>
       listeners.forEach((fn) =>
@@ -160,6 +170,41 @@ test("on a phone the launcher gives way once the app has its own close button", 
   assert.equal(p.wrap.classList.contains("ready"), true);
   p.say("widget:close");
   assert.equal(p.wrap.classList.contains("open"), false);
+});
+
+test("the keyboard goes into the panel once it has loaded, and back out", () => {
+  const p = page();
+  p.click();
+  assert.equal(p.focused, p.button); // nothing to land on yet
+  p.say("widget:ready", {});
+  assert.equal(p.focused, p.iframe);
+  assert.equal(p.iframe.sent.at(-1).data.payload.mode, "open");
+  p.say("widget:close");
+  assert.equal(p.focused, p.button);
+  p.click();
+  assert.equal(p.focused, p.iframe);
+});
+
+test("a visitor who moved on keeps their place in the page", () => {
+  const p = page();
+  p.click();
+  const field = new El("input");
+  field.focus();
+  p.say("widget:ready", {});
+  assert.equal(p.focused, field);
+  p.say("widget:close");
+  assert.equal(p.focused, field);
+});
+
+test("Escape closes the panel, never a live call", () => {
+  const p = page();
+  p.click();
+  p.say("widget:conversationStarted", { sessionId: "s1" });
+  p.key("Escape");
+  assert.equal(p.mode(), "open");
+  p.say("widget:conversationEnded", { sessionId: "s1", reason: "user_ended" });
+  p.key("Escape");
+  assert.equal(p.mode(), "closed");
 });
 
 test("a passing error keeps the widget; a dead key removes it once closed", () => {

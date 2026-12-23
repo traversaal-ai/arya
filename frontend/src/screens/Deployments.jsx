@@ -14,6 +14,7 @@ import { IndustryIcon } from "../components/AppIcons.jsx";
 import { endingSoon, noWebsites } from "../deploymentWarnings.js";
 import { useFocusTrap } from "../focus.js";
 import { safeHref } from "../safeHref.js";
+import Spinner from "../components/Spinner.jsx";
 
 /* Every published agent in one dashboard, per source.
 
@@ -232,7 +233,7 @@ export default function Deployments({ onBack, onOpen }) {
       </div>
 
       {err && <ErrorNote message={err} onRetry={load} />}
-      {!data && !err && <div className="spin" />}
+      {!data && !err && <Spinner />}
 
       {endingSoon(deployments, unpublished).map((w) => (
         <div className="note warn" role="alert" key={w.text} style={{ marginBottom: 14 }}>

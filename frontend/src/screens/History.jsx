@@ -14,6 +14,7 @@ import ConvDetail, {
   scoreClass,
 } from "../components/ConvDetail.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
+import Spinner from "../components/Spinner.jsx";
 
 /* The list half of the old History screen; the detail (transcript) view
    moved to components/ConvDetail.jsx so Insights can open the exact same
@@ -120,7 +121,7 @@ export default function History({ onBack, onDetail, onOpenAgent, onVisitor }) {
         </div>
       )}
       {err && <ErrorNote message={err} onRetry={loadList} />}
-      {!convs && !err && <div className="spin" />}
+      {!convs && !err && <Spinner />}
       {convs && convs.length === 0 && (
         <p className="sub">
           {source

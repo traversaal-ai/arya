@@ -21,6 +21,7 @@ import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import CopyField from "../components/CopyField.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
 import InfoIcon from "../components/InfoIcon.jsx";
+import Spinner from "../components/Spinner.jsx";
 
 function fmtWhen(iso) {
   if (!iso) return "never";
@@ -121,10 +122,14 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
   // engine currently stores for this agent (best-effort: not published
   // there yet = leave the field as typed).
   useEffect(() => {
-    if (!selEngine) return;
+    if (!selEngine) return undefined;
+    // A slow answer for the engine picked first must not fill in the list
+    // for the one picked after it.
+    let current = true;
     engineGetDeployment(selEngine, agentId)
-      .then((d) => setPushOrigins((d.allowed_origins || []).join(", ")))
+      .then((d) => current && setPushOrigins((d.allowed_origins || []).join(", ")))
       .catch(() => {});
+    return () => { current = false; };
   }, [selEngine, agentId]);
 
   useEffect(() => {
@@ -250,6 +255,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
       </p>
 
       {err && <ErrorNote message={err} onRetry={load} />}
+      {!dep && !notPublished && !err && <Spinner />}
 
       {(dep?.warnings || []).map((w) => (
         <div className="note warn" role="alert" key={w} style={{ marginBottom: 18 }}>
@@ -302,7 +308,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
             <>
               <h2 className="section-h">
                 Usage & limits
-                <InfoIcon>
+                <InfoIcon label="About usage and limits">
                   Live traffic on this agent's key, against the limits that
                   cap it:
                   <ol>
@@ -340,7 +346,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                 )}
                 <span className="chip">
                   Sources under answers <b>{dep.show_sources ? "On" : "Off"}</b>
-                  <InfoIcon>
+                  <InfoIcon label="About sources under answers">
                     When on, visitors can expand "Sources" under an answer
                     to see the pages the agent searched. The single link
                     the agent gives is always shown. Turn off for a site
@@ -375,7 +381,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     <div>
                       <label className="label" htmlFor="cap-c">
                         Max simultaneous calls{" "}
-                        <InfoIcon>
+                        <InfoIcon label="About simultaneous calls">
                           How many visitors can be on a call at the same
                           moment. When full, the next visitor is refused
                           with a busy message until a call ends. Refused
@@ -395,7 +401,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     <div>
                       <label className="label" htmlFor="cap-d">
                         Max calls per day{" "}
-                        <InfoIcon>
+                        <InfoIcon label="About calls per day">
                           Total calls allowed per calendar day. The count
                           resets at the server's midnight, not 24 hours
                           after each call. When the day's quota is used up,
@@ -415,7 +421,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     <div>
                       <label className="label" htmlFor="cap-m">
                         Max minutes per call{" "}
-                        <InfoIcon>
+                        <InfoIcon label="About minutes per call">
                           At this point the agent politely says goodbye and
                           ends the call; audio is never cut mid-sentence.
                           Such calls show as "hit the time limit" on
@@ -713,12 +719,15 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
         <button className="btn ghost" onClick={onDeployments} disabled={busy}>
           Deployments
         </button>
-        <button className="btn ghost" onClick={onChannels} disabled={busy}>
-          Channels
-        </button>
+        {/* Published, the WhatsApp section above has this button. */}
+        {!dep && (
+          <button className="btn ghost" onClick={onChannels} disabled={busy}>
+            Channels
+          </button>
+        )}
         {dep && (
           <button
-            className="btn danger push-end"
+            className="btn-link danger-link push-end"
             onClick={() => setRotateOpen(true)}
             disabled={busy}
           >

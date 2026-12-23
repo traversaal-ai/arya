@@ -615,10 +615,12 @@ def _connector_problems(cfg: dict, keys: dict, connections: list[dict]) -> list[
     return problems
 
 
-def start_problems(cfg: dict, keys: dict) -> list[str]:
+def start_problems(cfg: dict, keys: dict, *, text_only: bool = False) -> list[str]:
     """What makes a call impossible: without these there is no language
     model, no hearing or no voice. The worker checks them before it builds
-    a session, the API before it opens a room."""
+    a session, the API before it opens a room. `text_only` is a messaging
+    channel, which neither listens nor speaks: a speech model that has been
+    switched off is no reason to stop answering messages."""
     problems = []
     provider = cfg.get("provider", "openai")
     if provider not in catalog.SUPPORTED_PROVIDERS:
@@ -628,7 +630,7 @@ def start_problems(cfg: dict, keys: dict) -> list[str]:
         )
     elif provider == "openai" and not keys.get("openai"):
         problems.append("The OpenAI API key is missing. Add it in Edit agent.")
-    elif provider == "openai":
+    elif provider == "openai" and not text_only:
         # Language models are switched to their replacement by themselves
         # (catalog.openai_model); speech has none to switch to.
         d = catalog.get("openai_defaults")
@@ -638,7 +640,7 @@ def start_problems(cfg: dict, keys: dict) -> list[str]:
             if catalog.openai_retired(model):
                 problems.append(
                     f"OpenAI has switched off the {what} model '{model}'."
-                    " Pick another model or provider in Options."
+                    " Pick another model or provider in Edit agent."
                 )
     elif provider == "groq" and not keys.get("groq"):
         problems.append("The Groq API key is missing. Add it in Edit agent.")
@@ -699,13 +701,14 @@ def _chunking_problems(rag_cfg: dict) -> list[str]:
     ]
 
 
-def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> list[str]:
+def validate(cfg: dict, keys: dict, connections: list[dict] | None = None,
+             *, text_only: bool = False) -> list[str]:
     """Human-readable problems that would stop this agent from running.
 
     `connections` is an optional snapshot of the connections table (the API
     passes it; the worker and tests pass nothing). None skips the connector
     checks so this stays sync and DB-free."""
-    problems = start_problems(cfg, keys)
+    problems = start_problems(cfg, keys, text_only=text_only)
     provider = cfg.get("provider", "openai")
     problems += _chunking_problems(cfg.get("rag") or {})
     problems += filter(None, (backup_problem(cfg, keys), call_results.problem(cfg, keys)))

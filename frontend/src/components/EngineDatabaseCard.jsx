@@ -6,6 +6,7 @@ import {
   engineSetConnectors,
 } from "../api.js";
 import ErrorNote from "./ErrorNote.jsx";
+import Spinner from "./Spinner.jsx";
 
 /* The business database a pushed agent reads on an engine.
 
@@ -130,7 +131,7 @@ export default function EngineDatabaseCard({ engine, agentId }) {
           {note}
         </p>
       )}
-      {!conns && !err && <div className="spin" />}
+      {!conns && !err && <Spinner />}
 
       {currentConn && (
         <div className="docs">

@@ -24,6 +24,8 @@ import InfoIcon from "../components/InfoIcon.jsx";
 import RangeControls from "../components/trends/RangeControls.jsx";
 import { ErrorsStat } from "../components/trends/SignalsRow.jsx";
 import Trends, { tabsWithData } from "../components/trends/Trends.jsx";
+import Spinner from "../components/Spinner.jsx";
+import { fmtDays } from "../fmtDays.js";
 
 // What a chart click narrowed the Conversations table to, in words.
 const TAG_LABEL = {
@@ -105,7 +107,7 @@ function Stat({ label, info, value, sub, children }) {
     <div className="stat">
       <div className="stat-label">
         {label}
-        {info && <InfoIcon>{info}</InfoIcon>}
+        {info && <InfoIcon label={`About ${label}`}>{info}</InfoIcon>}
       </div>
       <div className="stat-num">{value}</div>
       {sub && <div className="stat-sub">{sub}</div>}
@@ -158,7 +160,7 @@ function BarsCard({ label, info, rows }) {
     <div className="stat">
       <div className="stat-label">
         {label}
-        {info && <InfoIcon>{info}</InfoIcon>}
+        {info && <InfoIcon label={`About ${label}`}>{info}</InfoIcon>}
       </div>
       <div className="end-bars">
         {rows.map((r) => (
@@ -261,7 +263,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
       ? engineInsights(source, agentId, range)
       : getInsights(agentId, range))
       .then(setData)
-      .catch((e) => setErr(`Couldn't load insights: ${e.message}`));
+      .catch((e) => setErr(`Couldn't load the dashboard: ${e.message}`));
   }, [agentId, range, source, ready]);
 
   useEffect(() => {
@@ -440,9 +442,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             label="Calls"
             value={data.calls + (data.capped ? "+" : "")}
             sub={
-              (range.start === range.end
-                ? range.start
-                : `${range.start} to ${range.end}`) +
+              fmtDays(range.start, range.end) +
               // Greeting-only and one-word calls, so a flat average is
               // not read as a quiet agent. Counted from the series.
               (trend && trend.series.non_engaged.some((n) => n > 0)
@@ -468,7 +468,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             <BarsCard
               key="endings"
               label="How calls end"
-              info="Caller ended: pressed End or closed the tab. Ended after silence: nobody spoke for the time set in Edit agent (3 minutes unless you changed it). Hit the time limit: reached the maximum call length. Connection lost: dropped without a goodbye. Unknown: nothing was recorded (older calls, server restarts)."
+              info="Caller ended: pressed End or closed the tab. Ended after silence: nobody spoke for the time set in Edit agent (3 minutes unless you changed it). Hit the time limit: reached the maximum call length. Connection lost: dropped without a goodbye. Ended by an error: a voice, model or speech service failed and the agent had to stop. Unknown: nothing was recorded (older calls, server restarts)."
               rows={endings.map(([k, n]) => ({ key: k, name: endingLabel(k), value: n, text: n }))}
             />
           );
@@ -608,6 +608,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
       <div className="ins-filters">
         {engines.length > 0 && (
           <>
+            <span className="ins-f">
             <label className="label" htmlFor={sourceSelId}>
               Source
             </label>
@@ -624,8 +625,10 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
                 </option>
               ))}
             </select>
+            </span>
           </>
         )}
+        <span className="ins-f">
         <label className="label" htmlFor={agentSelId}>
           Agent
         </label>
@@ -642,6 +645,8 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             </option>
           ))}
         </select>
+        </span>
+        <span className="ins-f">
         <label className="label" htmlFor={daysSelId}>
           From
         </label>
@@ -655,6 +660,8 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             e.target.value && setRange((r) => ({ ...r, start: e.target.value }))
           }
         />
+        </span>
+        <span className="ins-f">
         <label className="label" htmlFor={endSelId}>
           To
         </label>
@@ -668,6 +675,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             e.target.value && setRange((r) => ({ ...r, end: e.target.value }))
           }
         />
+        </span>
       </div>
       <RangeControls
         range={range}
@@ -678,7 +686,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
 
       <div id="ins-panel" role="tabpanel" aria-labelledby={`ins-tab-${tabOn}`}>
       {err && <ErrorNote message={err} onRetry={load} />}
-      {!data && !err && <div className="spin" />}
+      {!data && !err && <Spinner />}
 
       {data && data.calls === 0 && (
         <div className="note">
@@ -698,7 +706,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
               {source ? " The engine may need an update (git pull, then rebuild)." : ""}
             </p>
           )}
-          {!trend && !trendErr && <div className="spin" />}
+          {!trend && !trendErr && <Spinner />}
           <Trends tab={tabOn} data={trend} breakdown={breakdown} onPick={pickBucket} />
         </>
       )}
@@ -745,13 +753,19 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
                 <span role="columnheader">Quality</span>
               </div>
               {visibleConvs.map((c) => (
-                <button
-                  className="itable-row"
-                  role="row"
-                  key={c.id}
-                  onClick={() => setSelected(c)}
-                >
-                  <span role="cell">{fmtWhen(c.started_at)}</span>
+                <div className="itable-row" role="row" key={c.id}>
+                  {/* The button's ::after covers the row, so a click
+                      anywhere in it opens the conversation. */}
+                  <span role="cell">
+                    <button
+                      type="button"
+                      className="itable-open"
+                      onClick={() => setSelected(c)}
+                      aria-label={`Open the conversation of ${fmtWhen(c.started_at)}`}
+                    >
+                      {fmtWhen(c.started_at)}
+                    </button>
+                  </span>
                   <span role="cell" className="itable-agent">
                     {c.agent_name || c.room_name}
                   </span>
@@ -770,7 +784,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
                       "–"
                     )}
                   </span>
-                </button>
+                </div>
               ))}
             </div>
           </div>

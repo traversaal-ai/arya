@@ -25,6 +25,9 @@ try {
 import "@fontsource-variable/geist/wght.css";
 import "../styles.css";
 import "./widget.css";
+import ErrorBoundary from "../components/ErrorBoundary.jsx";
 import Widget from "./Widget.jsx";
 
-createRoot(document.getElementById("arya-widget")).render(<Widget />);
+createRoot(document.getElementById("arya-widget")).render(
+  <ErrorBoundary><Widget /></ErrorBoundary>
+);

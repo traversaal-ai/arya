@@ -37,14 +37,23 @@ async function req(path, options = {}) {
   if (options.body && !(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
   }
-  const res = await fetch(path, { ...options, headers });
+  let res;
+  try {
+    res = await fetch(path, { ...options, headers });
+  } catch {
+    // The browser's own text here is "Failed to fetch" or "Load failed".
+    throw new Error("Arya did not answer. Check that it is running, then try again.");
+  }
   if (res.status === 401) {
     // Central signal: App shows the one unlock prompt, whichever screen's
     // fetch tripped the gate.
     window.dispatchEvent(new Event("arya:admin-required"));
   }
   if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`;
+    let detail =
+      res.status >= 500
+        ? `Arya had a problem (error ${res.status}). Try again in a moment.`
+        : `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
       if (body.detail) detail = body.detail;
@@ -111,10 +120,12 @@ export const websiteContext = (url, instructions) =>
     body: JSON.stringify({ url, instructions }),
   });
 
-export const startConversation = () =>
+// The agent is named, so a second tab that opened another agent in the
+// meantime does not change who answers in this one.
+export const startConversation = (agentId) =>
   req("/api/conversations", {
     method: "POST",
-    body: JSON.stringify({ user_id: userId() }),
+    body: JSON.stringify({ user_id: userId(), agent_id: agentId }),
   });
 // `keepalive` lets the request outlive the page: used when the tab closes.
 export const endConversation = (id, { keepalive = false } = {}) =>

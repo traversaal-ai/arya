@@ -6,6 +6,7 @@ import {
 } from "../api.js";
 import ChannelsCard from "../components/ChannelsCard.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
+import Spinner from "../components/Spinner.jsx";
 
 /* Every place one agent answers on WhatsApp, one card each.
 
@@ -68,7 +69,7 @@ export default function Channels({ agentId, agentName, onBack, onPublish }) {
       </p>
 
       {err && <ErrorNote message={err} onRetry={load} />}
-      {local === null && !err && <div className="spin" />}
+      {local === null && !err && <Spinner />}
 
       {local === "none" && (
         <div className="note" style={{ marginBottom: 18 }}>

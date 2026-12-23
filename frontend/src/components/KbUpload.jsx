@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { deleteDoc, listDocs, uploadDoc } from "../api.js";
+import ConfirmDialog from "./ConfirmDialog.jsx";
 import Icon from "./Icon.jsx";
 
 // Upload limits and allowed formats come from the server
@@ -40,6 +41,8 @@ export default function KbUpload({ agentId, limits, formats }) {
   const [docs, setDocs] = useState([]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [toDelete, setToDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const fileRef = useRef(null);
   const firstSeen = useRef({}); // doc id -> when we first saw it extracting
 
@@ -107,6 +110,21 @@ export default function KbUpload({ agentId, limits, formats }) {
     if (failures.length) setErr(failures.join(" "));
     await refresh();
     setBusy(false);
+  }
+
+  async function remove(d) {
+    setErr("");
+    setDeleting(true);
+    try {
+      await deleteDoc(d.id);
+    } catch (ex) {
+      // Was swallowed, so a failed delete looked exactly like a successful
+      // one until the next poll put the row back.
+      setErr(`Couldn't delete "${d.filename}": ${ex.message}`);
+    }
+    await refresh();
+    setDeleting(false);
+    setToDelete(null);
   }
 
   return (
@@ -177,17 +195,9 @@ export default function KbUpload({ agentId, limits, formats }) {
                   // identical ones sit stacked.
                   aria-label={`${working ? "Cancel and delete" : "Delete"} ${label}`}
                   title={working ? "Cancel and delete" : "Delete"}
-                  onClick={async (e) => {
+                  onClick={(e) => {
                     e.preventDefault();
-                    setErr("");
-                    try {
-                      await deleteDoc(d.id);
-                    } catch (ex) {
-                      // Was swallowed, so a failed delete looked exactly like
-                      // a successful one until the next poll put the row back.
-                      setErr(`Couldn't delete "${d.filename}": ${ex.message}`);
-                    }
-                    refresh();
+                    setToDelete(d);
                   }}
                 >
                   <Icon name="x" className="tiny" />
@@ -203,6 +213,20 @@ export default function KbUpload({ agentId, limits, formats }) {
           })}
         </div>
       )}
+      <ConfirmDialog
+        open={!!toDelete}
+        title={`Delete "${toDelete?.filename}"?`}
+        body={
+          toDelete && !toDelete.agent_id && agentId
+            ? "Every agent on this server uses this document. None of them can answer from it any more. To undo this, upload the file again."
+            : "The agent can no longer answer from it. To undo this, upload the file again."
+        }
+        confirmLabel="Delete"
+        danger
+        busy={deleting}
+        onConfirm={() => remove(toDelete)}
+        onCancel={() => setToDelete(null)}
+      />
     </div>
   );
 }

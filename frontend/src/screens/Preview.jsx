@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { deleteAgent, getModels, listConnections, putActive } from "../api.js";
-import StepDots from "../components/StepDots.jsx";
+import StepDots, { wizardStep } from "../components/StepDots.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
 import VersionsCard from "../components/VersionsCard.jsx";
@@ -266,7 +266,7 @@ export default function Preview({
       <p className="sub">
         This is exactly what will run. Test it live, or go back to edit.
       </p>
-      {isNew && <StepDots total={5} current={5} />}
+      {isNew && <StepDots {...wizardStep("Preview", cfg.template_id)} />}
 
       {/* The site's stacked, tinted cards: each node steps right and
           overlaps the one above, so the three read as one assembled agent. */}
@@ -285,16 +285,16 @@ export default function Preview({
         </div>
 
         <div className="map-node sage">
-          <div className="map-kicker">Brain</div>
+          <div className="map-kicker">AI models</div>
           <div className="map-title">
             <span className="map-ico"><Cpu className="ic map" aria-hidden="true" /></span>
             {cfg.provider === "local"
               ? `Open source · ${localBackendLabel}`
               : PROVIDER_LABEL[cfg.provider] || cfg.provider}
           </div>
-          <div className="map-sub">Ears: {stt}</div>
-          <div className="map-sub">Brain: {model}</div>
-          <div className="map-sub">Voice: {ttsModel} · {voice}</div>
+          <div className="map-sub">Listening: {stt}</div>
+          <div className="map-sub">Thinking: {model}</div>
+          <div className="map-sub">Speaking: {ttsModel} · {voice}</div>
         </div>
 
         <div className="map-node sky">
@@ -351,7 +351,7 @@ export default function Preview({
                   <div className="map-row on">
                     <span className="map-ico"><Icon className="ic map" aria-hidden="true" /></span>{" "}
                     {entry?.label || `${k[0].toUpperCase()}${k.slice(1)} tools`}
-                    <span className="map-val">
+                    <span className={isSample ? "map-val warn" : "map-val"}>
                       {served ? `live · ${served.name}` : isSample ? "sample" : "on"}
                     </span>
                   </div>
@@ -362,7 +362,7 @@ export default function Preview({
                     </div>
                   ))}
                   {isSample && (
-                    <div className="map-tool">
+                    <div className="map-tool wrap">
                       <span className="map-tool-hint">
                         Demo data, not a real system.
                         {realiser ? ` Add ${realiser} to do this for real.` : ""}
@@ -370,7 +370,7 @@ export default function Preview({
                     </div>
                   )}
                   {served && (
-                    <div className="map-tool">
+                    <div className="map-tool wrap">
                       <span className="map-tool-hint">
                         Reads and writes {served.name}. WhatsApp users are known by their number.
                       </span>
@@ -493,11 +493,13 @@ export default function Preview({
         >
           {busy ? "Starting…" : <><Play className="ic inline" aria-hidden="true" /> Test agent</>}
         </button>
-        {/* Inline with the row but pushed to the far end — the gap plus the
-            red fill separates it from the primary CTA; the confirm dialog
-            below is the guard against a stray tap. */}
+      </div>
+      {/* On its own row and quiet: beside Test agent, in solid red, it was
+          the loudest thing on the page and one slip away. */}
+      <div className="btn-row">
         <button
-          className="btn danger push-end"
+          type="button"
+          className="btn-link danger-link"
           onClick={() => setConfirmOpen(true)}
           disabled={busy || saving}
         >

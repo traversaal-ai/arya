@@ -75,6 +75,14 @@ def test_the_derived_secret_is_stable_without_the_env(monkeypatch):
     assert visitors.verify_token(DEP_A, tok) is None
 
 
+def test_odd_characters_are_refused_not_a_crash(secret, monkeypatch):
+    monkeypatch.setenv("ARYA_BRIDGE_TOKEN", "bridge-token")
+    assert not visitors.is_bridge_request("br\u00eddge")
+    rand = visitors.mint_token(DEP_A).split(".")[0]
+    assert visitors.verify_token(DEP_A, rand + "." + "\u00e9" * 24) is None
+    assert visitors.verify_token(DEP_A, rand + "." + "\ud800" * 24) is None
+
+
 def test_the_bridge_token_needs_a_value_on_both_sides(monkeypatch):
     monkeypatch.setenv("ARYA_BRIDGE_TOKEN", "bridge-1")
     assert visitors.is_bridge_request("bridge-1")
@@ -195,7 +203,7 @@ def session(monkeypatch):
     async def resolve(request):
         return dep
 
-    async def validate(cfg):
+    async def validate(cfg, *, text_only=False):
         return []
 
     async def start(*, agent_cfg, user_id, deployment, channel=None, external_user=None):
@@ -273,6 +281,22 @@ def test_channel_fields_need_the_bridge_token(session):
     assert started[-1]["external_user"] == "15551234567"
     assert started[-1]["user_id"] == visitors.derive_user_id(DEP_A, "15551234567")
     assert "visitor_token" not in out
+
+
+def test_only_the_bridge_may_skip_the_voice_check(session, monkeypatch):
+    post, _ = session
+    asked = []
+
+    async def validate(cfg, *, text_only=False):
+        asked.append(text_only)
+        return []
+
+    monkeypatch.setattr(api, "_validate_full", validate)
+    body = {"channel": "whatsapp", "external_user_id": "15551234567"}
+    post(body)
+    post(body, {"X-Arya-Bridge-Token": "bridge-token"})
+    post({})
+    assert asked == [False, True, False]
 
 
 # ─── editing and deleting one memory ─────────────────────────────────────────

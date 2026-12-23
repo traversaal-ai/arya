@@ -213,6 +213,16 @@ def test_only_what_is_clearly_a_read_skips_the_question():
                  "STRIPE_GET_REFUND", "COMPOSIO_SEARCH_TOOLS",
                  "compute_routes", "lookup_weather", "suggest_time", "stripe_api_read"):
         assert not connectors.needs_answer(name, {}, {}), name
+    # Vendors write names in every style, and many hold a reading word too.
+    for name in ("notion-create-view", "createListItem", "update-list", "check_in_guest",
+                 "getOrCreateContact", "save_view", "clear_list", "sync_list",
+                 "find_and_replace", "void_check", "schedule_show", "rename_view"):
+        assert connectors.needs_answer(name, {}, {}), name
+    for name in ("notion-search", "list-check-ins", "get_search_and_filter_options"):
+        assert not connectors.needs_answer(name, {}, {}), name
+    # The badge in the builder, which also decides what is ticked by itself.
+    for name in ("notion-create-view", "createListItem", "save_view"):
+        assert connectors.is_write_tool(name, None, {}), name
     assert not connectors.needs_answer("order_status", {"read_only": True}, {})
     assert connectors.needs_answer("get_x", {"write": True}, {})
 

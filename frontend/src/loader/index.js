@@ -138,7 +138,12 @@
     }
   }
 
+  // Focus is in here (the launcher or the iframe): seen from the page, it is
+  // on the shadow root's host.
+  const focusInside = () => document.activeElement === host;
+
   function setMode(next) {
+    const hadFocus = focusInside();
     mode = next;
     // A dead key must not leave a dead bubble: once the visitor has read
     // the message and closed it, the widget is gone from the page.
@@ -176,9 +181,19 @@
       "aria-label",
       next === "open" ? "Close voice assistant" : "Open voice assistant"
     );
+    // The keyboard follows the panel: in when it opens, back to the launcher
+    // when it closes. Before the app has loaded there is nothing to land on.
+    if (next === "open" && hadFocus && wrap.classList.contains("ready")) iframe.focus();
+    if (next === "closed" && hadFocus) btn.focus();
   }
 
+  // The panel's own Escape is handled by the app, which reports widget:close.
+  host.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && mode === "open" && !live) setMode("closed");
+  });
+
   btn.addEventListener("click", () => {
+    btn.focus(); // Safari does not focus a button when it is clicked
     if (mode === "closed") setMode("open");
     // Mid-call, "get it out of my way" means the pill — hiding the iframe
     // entirely would leave a live mic with zero visible UI.
@@ -204,7 +219,12 @@
     if (d.type === "widget:close") setMode("closed");
     // Both mean the app has drawn a screen with its own close button.
     if (d.type === "widget:ready" || d.type === "widget:error") {
+      const first = !wrap.classList.contains("ready");
       wrap.classList.add("ready");
+      if (first && mode === "open" && focusInside()) {
+        iframe.focus();
+        postView("open");
+      }
     }
     if (d.type === "widget:error" && d.payload && d.payload.fatal) {
       // The panel stays open so the visitor can read why; closing it

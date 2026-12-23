@@ -7,8 +7,8 @@ Run from backend/:  uv run uvicorn api:app --app-dir src --port 8000
 """
 
 import asyncio
-import contextlib
 import base64
+import contextlib
 import datetime
 import hashlib
 import io
@@ -118,10 +118,11 @@ async def _connections_snapshot() -> list[dict] | None:
         return None
 
 
-async def _validate_full(cfg: dict) -> list[str]:
+async def _validate_full(cfg: dict, *, text_only: bool = False) -> list[str]:
     """config.validate() plus the connector checks (needs the DB)."""
     return config.validate(
-        cfg, config.load_keys(), connections=await _connections_snapshot()
+        cfg, config.load_keys(), connections=await _connections_snapshot(),
+        text_only=text_only,
     )
 
 
@@ -2663,7 +2664,7 @@ async def connection_oauth_callback(
     if row is None:
         return _oauth_return(
             _public_base(request), None, "error",
-            "sign-in link is invalid or was already used; start again from Options",
+            "sign-in link is invalid or was already used; start again from Edit agent",
         )
     entry = config.connector_type(row["type"]) or {}
     cfg = dict(row.get("config") or {})
@@ -4659,7 +4660,7 @@ async def process_doc(pool, row):
             raise RuntimeError(
                 "The local service that reads documents is not running. Start"
                 f" it with: {START_OLLAMA}. Or choose OpenAI under Embeddings"
-                " in Options. Then upload the document again."
+                " in Edit agent. Then upload the document again."
                 if local else
                 f"Could not reach {prof['base_url']} to process the document."
                 " Check the internet connection, then upload it again."
@@ -4715,7 +4716,10 @@ _PUBLIC_AGENT_FIELDS = ("id", "name", "icon", "description", "greeting")
 
 
 def _is_local_origin(origin: str) -> bool:
-    return urlsplit(origin).hostname in ("localhost", "127.0.0.1")
+    try:
+        return urlsplit(origin).hostname in ("localhost", "127.0.0.1")
+    except ValueError:  # "http://[": the header is whatever was sent
+        return False
 
 
 async def _resolve_pk(request: Request):
@@ -4917,7 +4921,7 @@ async def public_start_session(
     cfg = config.load_saved_agent(dep["agent_id"])
     if cfg is None:
         raise HTTPException(410, "agent no longer exists")
-    if await _validate_full(cfg):
+    if await _validate_full(cfg, text_only=bool(bridge and req and req.channel)):
         raise HTTPException(503, "agent is not currently runnable")
     # Only a bridge may name the customer. A browser that posts channel
     # fields without the bridge token gets a plain widget session, not a
@@ -5065,6 +5069,15 @@ class _PublicCORS(BaseHTTPMiddleware):
         return resp
 
 
+# A sentence with no script and no data, so any site may frame it: under the
+# default policy the visitor sees the browser's "refused to connect" instead.
+_EMBED_NOTICE = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors *",
+}
+
+
 @app.get("/embed/{public_key}")
 async def embed_page(public_key: str):
     """The widget iframe document (also the share link). Key resolved
@@ -5085,6 +5098,7 @@ async def embed_page(public_key: str):
             "place-items:center;height:100vh;margin:0;color:#555'>"
             "This assistant is unavailable.</body>",
             status_code=404,
+            headers=_EMBED_NOTICE,
         )
     # The same rule as _resolve_pk: no list means local test pages only.
     origins = " ".join(json.loads(row["allowed_origins"])) or (
@@ -5092,7 +5106,8 @@ async def embed_page(public_key: str):
     )
     page = config.BACKEND_DIR.parent / "frontend" / "dist" / "widget" / "widget.html"
     if not page.is_file():
-        return HTMLResponse("widget not built", status_code=503)
+        return HTMLResponse("widget not built", status_code=503,
+                            headers=_EMBED_NOTICE)
     return FileResponse(
         page,
         media_type="text/html",

@@ -21,6 +21,7 @@ import {
 } from "./router.js";
 import ErrorNote from "./components/ErrorNote.jsx";
 import LiveRegion from "./components/LiveRegion.jsx";
+import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import ConfirmDialog from "./components/ConfirmDialog.jsx";
 import ThemeToggle from "./components/ThemeToggle.jsx";
 import Menu from "./components/Menu.jsx";
@@ -79,6 +80,7 @@ export default function App() {
   // problem list is showing; every other route into Settings leaves it shut.
   const [optionsAdvanced, setOptionsAdvanced] = useState(false);
   const [actionErr, setActionErr] = useState(null); // {message, retry}
+  const [creating, setCreating] = useState(false); // the wizard is loading
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveDest, setLeaveDest] = useState(null); // where the guard was headed
   // Conversations shows a transcript detail view in-place; the topbar menu
@@ -254,6 +256,8 @@ export default function App() {
   }
 
   async function createNew() {
+    if (creating) return;
+    setCreating(true);
     try {
       const base = await getTemplate("_base");
       setCfg({ ...base, id: mintId(), template_id: base.id });
@@ -261,8 +265,35 @@ export default function App() {
       navigate("industry");
     } catch (e) {
       setActionErr({
-        message: `Couldn't start the wizard: ${e.message}`,
+        message: `Couldn't start a new agent: ${e.message}`,
         retry: createNew,
+      });
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  // Into the form for an agent built from scratch. Someone who opened a
+  // template first and came back still has that template in hand: its tools
+  // and settings must not end up in the new agent.
+  async function startDetails(business) {
+    try {
+      if (cfg.template_id === "custom") setCfg({ ...cfg, business });
+      else {
+        const base = await getTemplate("_base");
+        setCfg({
+          ...base,
+          id: mintId(),
+          template_id: base.id,
+          business: { ...base.business, industry: business?.industry },
+        });
+      }
+      setActionErr(null);
+      navigate("details");
+    } catch (e) {
+      setActionErr({
+        message: `Couldn't start a new agent: ${e.message}`,
+        retry: () => startDetails(business),
       });
     }
   }
@@ -457,7 +488,7 @@ export default function App() {
     // Room + token are created only when the green call button is pressed —
     // dispatch fires on room creation, so no worker runs until then. Also
     // used for "Call again". Throws on failure; AgentWindow shows the error.
-    const c = await startConversation();
+    const c = await startConversation(cfg?.id);
     setConv(c);
   }
 
@@ -474,7 +505,8 @@ export default function App() {
     apiUp === false && (
       <ErrorNote
         key="api"
-        message="Can't reach the backend. Make sure the stack is running (docker compose up). This clears by itself once it's up, or check the README's troubleshooting section."
+        message="Arya is not running, or this page can't reach it. Ask the person who set it up to start it. This message goes away by itself once Arya is back."
+        details="Start it with: docker compose up -d in the Arya folder. The README has a troubleshooting section."
         onRetry={checkHealth}
         retryLabel="Check again"
         style={{ marginBottom: 18 }}
@@ -494,9 +526,13 @@ export default function App() {
             .catch((err) => setAdminErr(err.message));
         }}
       >
-        <b>This builder is protected.</b> Enter the admin token
-        to continue. It is the ARYA_ADMIN_TOKEN line in the .env file that
-        scripts/init.sh created.
+        <b>Sign in to continue.</b> Enter the admin token. The person who
+        set Arya up has it.
+        <details className="note-more">
+          <summary>Details</summary>
+          It is the ARYA_ADMIN_TOKEN line in the .env file that
+          scripts/init.sh created.
+        </details>
         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
           <input
             className="input"
@@ -513,7 +549,8 @@ export default function App() {
         {adminErr && <div role="alert" style={{ marginTop: 8 }}>{adminErr}</div>}
       </form>
     ),
-    actionErr && (
+    // Signed out, every action fails for the one reason shown above.
+    actionErr && !adminNeeded && (
       <ErrorNote
         key="action"
         message={actionErr.message}
@@ -527,6 +564,7 @@ export default function App() {
     // conv === null → ready state (no room yet). key= remounts the window
     // per call, resetting transcript + ended state.
     return (
+      <ErrorBoundary key="call" onHome={() => { setConv(null); goHome(); }}>
       <AgentWindow
         key={conv ? conv.room : "ready"}
         cfg={cfg}
@@ -564,6 +602,7 @@ export default function App() {
           goHome();
         }}
       />
+      </ErrorBoundary>
     );
   }
 
@@ -605,13 +644,17 @@ export default function App() {
         >
           {banners}
 
+          {/* Until the owner has signed in, a screen can only show that its
+              own request was refused. Signing in reloads the page. */}
+          {!adminNeeded && (
+          <ErrorBoundary key={screen} onHome={goHome}>
           {screen === "home" && (
-            <Home onCreateNew={createNew} onOpenSaved={openSaved} />
+            <Home onCreateNew={createNew} creating={creating} onOpenSaved={openSaved} />
           )}
           {screen === "start" && cfg && (
             <Start
               cfg={cfg}
-              onScratch={() => navigate("details")}
+              onScratch={() => startDetails(cfg.business)}
               onPickTemplate={pickTemplate}
               onBack={() => navigate("industry")}
             />
@@ -708,14 +751,16 @@ export default function App() {
                 const prev = cfg.business?.industry;
                 const keepCustom =
                   industry === "" && prev && !labelForIndustry(prev);
-                setCfg({
-                  ...cfg,
-                  business: {
-                    ...cfg.business,
-                    industry: keepCustom ? prev : industry,
-                  },
-                });
-                navigate(industry === "" ? "details" : "start");
+                const business = {
+                  ...cfg.business,
+                  industry: keepCustom ? prev : industry,
+                };
+                if (industry === "") {
+                  startDetails(business);
+                  return;
+                }
+                setCfg({ ...cfg, business });
+                navigate("start");
               }}
             />
           )}
@@ -798,6 +843,8 @@ export default function App() {
               }}
               onPublish={() => openPublish(cfg.id, "preview")}
             />
+          )}
+          </ErrorBoundary>
           )}
         </main>
       </div>

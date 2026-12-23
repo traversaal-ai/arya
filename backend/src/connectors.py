@@ -120,13 +120,20 @@ OAUTH_STATE_TTL_S = 10 * 60
 # GMAIL_SEND_EMAIL), and while this matched only lowercase those all counted
 # as reads: pre-ticked on attach, no writes badge, and no duplicate-call
 # confirmation. A missed write is the expensive direction to be wrong in.
+# Matched by _writes() on the name's separate words, because they do not
+# agree on punctuation either (notion-create-view, createView).
 _WRITE_WORDS = re.compile(
     r"(^|_)(create|add|insert|update|edit|modify|patch|set|delete|remove|"
     r"cancel|send|post|write|book|reschedule|respond|reply|upload|move|"
     r"archive|publish|assign|complete|mark|pay|charge|make|reserve|buy|"
-    r"purchase|submit)(_|$)|^refund(_|$)",
+    r"purchase|submit|save|upsert|rename|replace|unsubscribe|revoke|void)(_|$)"
+    r"|^refund(_|$)",
     re.IGNORECASE,
 )
+
+
+def _writes(name: str) -> bool:
+    return bool(_WRITE_WORDS.search("_".join(write_gate.words(name))))
 
 
 # ─── registry helpers ───────────────────────────────────────────────────────
@@ -217,7 +224,7 @@ def is_write_tool(name: str, annotations, entry: dict) -> bool:
             return False
         if ro is False or getattr(annotations, "destructiveHint", None) is True:
             return True
-    return bool(_WRITE_WORDS.search(name))
+    return _writes(name)
 
 
 def needs_answer(name: str, row_tool: dict, entry: dict) -> bool:
@@ -232,7 +239,7 @@ def needs_answer(name: str, row_tool: dict, entry: dict) -> bool:
         return False
     if is_sidecar(entry):
         return is_write_tool(name, None, entry)
-    return bool(_WRITE_WORDS.search(name)) or not write_gate.is_read_name(name)
+    return _writes(name) or not write_gate.is_read_name(name)
 
 
 def row_to_dict(row) -> dict:

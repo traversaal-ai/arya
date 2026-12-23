@@ -15,7 +15,7 @@
   --raise-a: #ffffff;         /* former shell gradient stops, now flat */
   --raise-b: #f6f7f3;
   --field: #fbfbf8;           /* site: input fill */
-  --field-line: #d8dbd2;      /* site: input border */
+  --field-line: #868b81;      /* 3.4:1 on --panel: the edge says where the field is */
   --code-bg: #f4f6f0;         /* site: run-block fill */
   --code-line: #dfe3d9;       /* site: run-block border */
   --sage: #eef2e6;            /* site: quote and highlight fills */
@@ -367,7 +367,7 @@ p { text-wrap: pretty; }
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 .input::placeholder, .textarea::placeholder { color: var(--hint); }
-.input:hover, .textarea:hover, .select:hover { border-color: #b9bfb3; }
+.input:hover, .textarea:hover, .select:hover { border-color: var(--muted); }
 .input:focus, .textarea:focus, .select:focus {
   background: var(--panel);
   border-color: var(--accent);
@@ -431,9 +431,9 @@ p { text-wrap: pretty; }
 .opt-extra { margin-top: 10px; }
 /* Visitor identity tags: the short id on History rows and the badge for
    a channel customer on the Visitors list. */
-.vis-tag { font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; }
+.vis-tag { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
 .vis-chan {
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--accent-ink);
   background: var(--accent-wash);
@@ -459,6 +459,9 @@ p { text-wrap: pretty; }
 /* Actions follow the text and wrap under it on a narrow screen. */
 .vis-mem-actions { display: inline-flex; gap: 12px; white-space: nowrap; font-size: 12.5px; }
 .linkish.danger-link { color: var(--red-ink); }
+@media (pointer: coarse) {
+  .vis-mem-actions .linkish, .conv-visitor .linkish, .qual-more { min-width: 44px; min-height: 44px; }
+}
 .vis-edit { margin-top: 4px; }
 
 .note {
@@ -475,7 +478,7 @@ p { text-wrap: pretty; }
   border-color: var(--warn-line);
   color: var(--warn-ink);
 }
-.keyok { color: var(--ok-ink); font-size: 12px; font-weight: 600; }
+.keyok { color: var(--ok-ink); font-size: 12.5px; font-weight: 600; }
 
 /* ─── buttons ─── */
 /* The site's .primary / .secondary pair: pill, sentence case, 14px / 500. */
@@ -535,7 +538,12 @@ p { text-wrap: pretty; }
   text-underline-offset: 4px;
 }
 .btn-link:hover { color: var(--green); }
+.btn-link:disabled { opacity: 0.45; cursor: default; }
+/* A destructive action that should not shout; its dialog is the guard. */
+.btn-link.danger-link { min-height: 44px; color: var(--red-ink); }
+.btn-link.danger-link:hover { color: var(--red-strong); }
 .btn-row { display: flex; gap: 10px; margin-top: 24px; align-items: center; }
+.btn-row + .btn-row { margin-top: 8px; }
 /* Destructive action inline but pushed to the far end of the row: the gap
    plus the red fill is the separation; the confirm dialog is the guard. */
 .btn-row .push-end { margin-left: auto; }
@@ -671,10 +679,10 @@ button.doc .doc-name { color: var(--green-ink); }
 .doc-status.failed { color: var(--red-ink); }
 /* ─── deployments list ─── */
 .dep-ico { display: inline-flex; vertical-align: -2px; color: var(--accent-ink); margin-right: 5px; }
-.dep-key { font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.dep-key { font-family: var(--mono); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 /* second line inside the same row: same trick as .doc-error below */
 .dep-origins { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.dep-origins .chip { font-size: 11.5px; padding: 4px 10px; }
+.dep-origins .chip { font-size: 12.5px; padding: 4px 10px; }
 /* an empty allowlist means ANY site may embed the key: say so loudly */
 .dep-open { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-ink); }
 
@@ -924,6 +932,10 @@ button.doc .doc-name { color: var(--green-ink); }
   background: var(--panel);
   border: 1px solid var(--line-2);
 }
+/* A saved conversation is read by the owner, so its badge names the visitor. */
+.conv-log { display: flex; flex-direction: column; gap: 16px; }
+.conv-log .pm-row.user { padding-right: 64px; }
+.conv-log .pm-row.user::before { content: "Visitor"; width: 56px; font-size: 12.5px; font-weight: 500; }
 /* Flat bubbles: agent white with a hairline, user the brand green. */
 .pm-bub {
   font-size: 14.5px;
@@ -1099,7 +1111,7 @@ button.doc .doc-name { color: var(--green-ink); }
    section except the first, never interactive. */
 .menu-head {
   display: block;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1380,7 +1392,7 @@ button.doc .doc-name { color: var(--green-ink); }
 .map-row:not(.on) .ic.map { color: var(--muted); }
 .cite-score {
   display: block;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1471,6 +1483,8 @@ button.doc .doc-name { color: var(--green-ink); }
    ~110px ribbon seven lines tall. This forces the button onto its own line
    before the prose gets that narrow. */
 .note-text { flex: 1; min-width: 22ch; }
+.note-more { margin-top: 6px; }
+.note-more summary { cursor: pointer; font-weight: 500; padding: 4px 0; }
 .note-retry { flex: 0 0 auto; }
 
 /* The option cards are divs now (they used to be <label>s wrapping selects,
@@ -1499,7 +1513,7 @@ button.doc .doc-name { color: var(--green-ink); }
 .doc { flex-wrap: wrap; }
 .doc-error {
   flex: 0 0 100%;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--warn-ink);
   padding: 2px 0 1px;
   line-height: 1.5;
@@ -1517,6 +1531,9 @@ button.doc .doc-name { color: var(--green-ink); }
   flex-wrap: wrap;
 }
 .ins-filters .label { margin: 0; }
+/* A label never parts from its field when the row wraps. */
+.ins-f { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
+.ins-f select { flex: 0 1 auto; min-width: 0; max-width: 280px; }
 .select.slim { width: auto; max-width: 100%; min-height: 40px; padding: 8px 30px 8px 14px; font-size: 13.5px; border-radius: var(--r-pill); background-color: var(--panel); }
 /* Date inputs borrow .select's pill look, but the 30px right padding is
    space reserved for a <select> chevron they don't have: it read as a
@@ -1565,7 +1582,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 .spark polyline { stroke: var(--chart-1); }
 
 .end-bars { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
-.end-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.end-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 .end-name { flex: 0 0 128px; color: var(--ink-soft); }
 .end-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .end-bar i { display: block; height: 100%; border-radius: 3px; background: var(--chart-1); }
@@ -1579,15 +1596,19 @@ input[type="date"].select.slim { padding-right: 10px; }
    same rule as the score chip. */
 .turn-marks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .tmark {
-  font-size: 11px;
+  font-size: 12.5px;
   padding: 1px 7px;
   border-radius: 999px;
   border: 1px solid var(--line-2);
   background: var(--panel);
   color: var(--ink-soft);
-  cursor: help;
-  white-space: nowrap;
+  font-family: var(--sans);
+  cursor: pointer;
+  min-height: 26px;
 }
+@media (pointer: coarse) { .tmark { min-height: 40px; padding: 1px 12px; } }
+.tmark[aria-expanded="true"] { border-color: var(--accent-ink); }
+.tmark-why:not(:empty) { font-size: 13px; line-height: 1.5; color: var(--ink-soft); margin-top: 4px; }
 .tmark.pass { color: var(--ok-ink); }
 .tmark.maybe { color: var(--warn-ink); }
 .tmark.fail { color: var(--red-ink); }
@@ -1626,7 +1647,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   padding: 9px 14px;
 }
 .itable-head {
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1645,6 +1666,11 @@ input[type="date"].select.slim { padding-right: 10px; }
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
+.itable-row { position: relative; }
+.itable-open { border: 0; padding: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.itable-open::after { content: ""; position: absolute; inset: 0; }
+.itable-open:focus-visible { outline: none; }
+.itable-open:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--r-sm); }
 .itable-row:last-child { border-bottom: 0; }
 .itable-row:hover { background: var(--sage); }
 .itable-agent { color: var(--ink); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1668,7 +1694,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   cursor: pointer;
 }
 .check-row input { accent-color: var(--accent); }
-.check-hint { color: var(--muted); font-size: 12px; }
+.check-hint { color: var(--muted); font-size: 12.5px; }
 
 /* ─── connectors (Options): connector cards, connection rows ─── */
 .conn-head { display: inline-flex; align-items: center; gap: 8px; }
@@ -1690,7 +1716,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 /* The action row sits below hints, not below a form, so the default 24px
    is more air than the card needs. */
 .chan-card .btn-row { margin-top: 14px; }
-.conn-chip { padding: 4px 10px; font-size: 11px; white-space: nowrap; }
+.conn-chip { padding: 4px 10px; font-size: 12.5px; white-space: nowrap; }
 .conn-chip.ok { color: var(--ok-ink); border-color: var(--ok-ink); }
 .conn-chip.err { color: var(--red-ink); border-color: var(--red-ink); }
 /* .doc wraps (see .doc-error); these take the next line inside the row */
@@ -1704,14 +1730,14 @@ input[type="date"].select.slim { padding-right: 10px; }
   margin-top: 6px;
   padding-top: 8px;
 }
-.conn-writes { margin-left: 6px; padding: 1px 6px; font-size: 10px; color: var(--warn-ink); }
+.conn-writes { margin-left: 6px; padding: 1px 6px; font-size: 12.5px; color: var(--warn-ink); }
 .conn-links { display: flex; gap: 12px; }
 .conn-links button {
   background: none;
   border: none;
   padding: 0;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--accent-ink);
   cursor: pointer;
 }
@@ -1727,7 +1753,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 .tlat-badge {
   list-style: none;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12.5px;
   color: var(--muted);
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -1755,7 +1781,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   display: flex;
   justify-content: space-between;
   gap: 14px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-soft);
   padding: 2px 0;
 }
@@ -1792,7 +1818,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   text-transform: uppercase;
   color: var(--muted);
 }
-.qual-none { font-size: 11.5px; color: var(--muted); }
+.qual-none { font-size: 12.5px; color: var(--muted); }
 .qual-sum { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
 .qual-more {
   border: 0;
@@ -1800,7 +1826,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   padding: 0;
   margin: 8px 0 0;
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--accent-ink);
   cursor: pointer;
   text-align: left;
@@ -1820,7 +1846,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   margin: 0 0 16px;
 }
 .eval-note {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--hint);
   line-height: 1.5;
   margin: 10px 0 0;
@@ -2042,7 +2068,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   .voicehero.stack { gap: 8px; }
   .call-left { padding: 12px 16px; gap: 10px; }
   .heroname { font-size: 18px; }
-  .voicehero.stack .herostate { font-size: 12px; }
+  .voicehero.stack .herostate { font-size: 12.5px; }
   .call-controls { gap: 14px; }
   .page { padding: 14px 18px; }
 }
@@ -2091,7 +2117,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   --raise-a: #1a211d;
   --raise-b: #161c19;
   --field: #141917;
-  --field-line: rgba(255, 255, 255, 0.16);
+  --field-line: rgba(255, 255, 255, 0.40); /* 3.6:1 on --field */
   --code-bg: #141b17;
   --code-line: rgba(255, 255, 255, 0.12);
   --sage: #1a2420;
@@ -2206,7 +2232,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   max-width: 480px;
 }
 .optcard-title {
-  font-size: 11px;
+  font-size: 12.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   font-weight: 600;
@@ -2231,7 +2257,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--accent-ink);
   border: 1px solid var(--accent-line);
@@ -2248,7 +2274,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   align-self: center;
   background: var(--line);
 }
-.optcard-detail { color: var(--hint); font-size: 12px; }
+.optcard-detail { color: var(--hint); font-size: 12.5px; }
 .optcard-val {
   margin-left: auto;
   white-space: nowrap;
@@ -2315,7 +2341,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 /* Group metadata (route, dates, pax, cabin/nights): one muted line under
    the title, so every row stops repeating what the header already says. */
 .optcard-meta {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--hint);
   margin: -2px 0 4px;
 }
@@ -2328,7 +2354,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
   margin-top: 2px;
@@ -2344,7 +2370,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 .optcard-leg-arrow { width: 11px; height: 11px; color: var(--hint); }
 .optcard-plus { font-size: 10px; color: var(--hint); margin-left: 1px; }
 .optcard-leg-meta { color: var(--hint); font-weight: 400; }
-.optcard-cancel { color: var(--ok-ink); font-size: 12px; }
+.optcard-cancel { color: var(--ok-ink); font-size: 12.5px; }
 /* Price column (flight/hotel/rate rows with a `display` object): replaces
    .optcard-val's plain right-aligned string with a two-line stack, the
    exact figure bold, the unit ("total"/"per night") muted beneath it. */
@@ -2362,7 +2388,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.optcard-price-note { font-size: 10.5px; color: var(--hint); white-space: nowrap; }
+.optcard-price-note { font-size: 12.5px; color: var(--hint); white-space: nowrap; }
 /* Row entrance: a short stagger so a 3-card group doesn't slam in at once.
    Decorative only, CSS transitions/keyframes, never blocks interaction,
    and collapses to a plain fade under reduced motion. */
@@ -2417,7 +2443,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   gap: 5px;
   cursor: pointer;
   list-style: none;
-  font-size: 11px;
+  font-size: 12.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   font-weight: 600;
@@ -2448,7 +2474,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 }
 .call-right .srccards { max-width: none; }
 .srccards-cap {
-  font-size: 11px;
+  font-size: 12.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   font-weight: 600;
@@ -2468,7 +2494,7 @@ input[type="date"].select.slim { padding-right: 10px; }
 .srccard:hover { border-color: var(--accent-ink); }
 .srccard:hover .srccard-title { color: var(--accent-ink); }
 .srccard-host {
-  font-size: 11px;
+  font-size: 12.5px;
   color: var(--hint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2483,7 +2509,7 @@ input[type="date"].select.slim { padding-right: 10px; }
   white-space: nowrap;
 }
 .srccard-snip {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--hint);
   line-height: 1.4;
   display: -webkit-box;
@@ -2524,11 +2550,12 @@ input[type="date"].select.slim { padding-right: 10px; }
 .map-tool-name::before { content: "· "; color: var(--hint); }
 .map-tool-hint {
   color: var(--hint);
-  font-size: 11.5px;
+  font-size: 12.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.map-tool.wrap .map-tool-hint { white-space: normal; }
 
 /* ═══ Screens on the new brand (Phase 3) ═══════════════════════════════ */
 
@@ -2613,12 +2640,12 @@ button.tlist-row:hover { background: var(--sage); }
   padding: 4px 0 2px;
   overflow-wrap: anywhere;
 }
-.label .tag { margin-left: 8px; padding: 3px 8px; font-size: 11px; vertical-align: 1px; }
+.label .tag { margin-left: 8px; padding: 3px 8px; font-size: 12.5px; vertical-align: 1px; }
 
 /* Advanced settings: a closed panel still says what inside needs fixing.
    The tag sits on the header; the list sits above it so it reads before
    the row at every width. Section headings inside carry the same tag. */
-.adv-warn { margin-left: 10px; font-size: 11.5px; padding: 4px 9px; }
+.adv-warn { margin-left: 10px; font-size: 12.5px; padding: 4px 9px; }
 .adv-problems {
   list-style: none;
   margin: 0 0 10px;
@@ -2631,7 +2658,7 @@ button.tlist-row:hover { background: var(--sage); }
   line-height: 1.5;
 }
 .adv-problems li + li { margin-top: 3px; }
-.section-h .sec-tag { margin-left: 10px; font-size: 11.5px; padding: 4px 9px; vertical-align: 2px; }
+.section-h .sec-tag { margin-left: 10px; font-size: 12.5px; padding: 4px 9px; vertical-align: 2px; }
 /* The one-click "turn off" line under a missing key: link first, the
    consequence after it. */
 .hint.turnoff { margin-top: 8px; }
@@ -2888,7 +2915,7 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .stat-grid + .trends { margin-top: 12px; }
 .trend-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .trend-panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px 16px 12px; }
-.trend-panel-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 4px; }
+.trend-panel-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 4px; }
 /* Long document names in a legend end with an ellipsis, not a second row. */
 .trend-key { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trend-empty { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
@@ -2933,7 +2960,7 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .trend-view button:hover { color: var(--ink); }
 .trend-view button[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-wash); }
 /* The Linear | Log switch: same pill, words instead of glyphs. */
-.trend-view.text button { width: auto; padding: 0 9px; font-size: 11px; }
+.trend-view.text button { width: auto; padding: 0 9px; font-size: 12.5px; }
 .trend-view button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .trend-ic { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .trend-ic.thick { stroke-width: 3; }
@@ -2967,11 +2994,11 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .chart-dialog .trend-figure { font-size: 26px; }
 .chart-dialog .trend-tablewrap { max-height: 60vh; }
 .chart-dialog .trend-key { max-width: 320px; }
-.trend-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--ink-soft); margin-right: auto; }
+.trend-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-soft); margin-right: auto; }
 .trend-key { display: inline-flex; align-items: center; gap: 5px; }
 .trend-btn {
   font: inherit;
-  font-size: 11px;
+  font-size: 12.5px;
   color: var(--muted);
   background: none;
   border: 1px solid var(--line);
@@ -3014,7 +3041,7 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
   border-radius: 10px;
   box-shadow: 0 10px 28px -12px var(--shadow-ink);
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
   pointer-events: none;
   min-width: 150px;
@@ -3030,7 +3057,7 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .trend-tip-val { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; margin-left: auto; text-align: right; }
 .trend-tip-val.none { color: var(--muted); font-weight: 400; }
 .trend-tip-none { color: var(--muted); line-height: 1.6; }
-.trend-tip-hint { color: var(--muted); font-size: 10.5px; margin-top: 3px; }
+.trend-tip-hint { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
 /* Ranking rows carry text like "70% · 120", wider than the 24px count column of the endings bars. */
 .trend-panel .end-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trend-panel .end-n { flex: 0 0 auto; min-width: 24px; white-space: nowrap; }
@@ -3038,10 +3065,10 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 /* The table view scrolls inside the chart's footprint (90 daily rows would
    otherwise push the rest of the page down), with the header pinned. */
 .trend-tablewrap { overflow: auto; max-height: 300px; border: 1px solid var(--line); border-radius: 10px; }
-.trend-table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+.trend-table { border-collapse: collapse; font-size: 12.5px; min-width: 100%; }
 .trend-table th, .trend-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .trend-table th:first-child, .trend-table td:first-child { text-align: left; }
-.trend-table th { color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: 0.04em; position: sticky; top: 0; background: var(--panel); }
+.trend-table th { color: var(--muted); font-weight: 600; font-size: 12.5px; letter-spacing: 0.04em; position: sticky; top: 0; background: var(--panel); }
 
 /* Phase C breakdown panels. Tokens only. Append after the Phase A block. */
 /* Model and Provider are text columns: cells and their headers sit left,
@@ -3050,14 +3077,14 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .bym th:nth-child(2), .bym th:nth-child(3) { text-align: left; }
 .bym td.muted { color: var(--muted); }
 .docs-break { display: flex; flex-direction: column; gap: 8px; }
-.docs-never { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 0; }
+.docs-never { font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 0; }
 .docs-never .chip { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Phase B per-session timeline. Tokens only; dark mode needs nothing.
    Append to styles.css after the Phase A trends block. */
 
 .tl { margin: 8px 0 18px; }
-.tl-legend { display: flex; flex-wrap: wrap; gap: 10px 14px; font-size: 11.5px; color: var(--ink-soft); margin-bottom: 8px; }
+.tl-legend { display: flex; flex-wrap: wrap; gap: 10px 14px; font-size: 12.5px; color: var(--ink-soft); margin-bottom: 8px; }
 .tl-key { display: inline-flex; align-items: center; gap: 6px; }
 .tl-key .tl-span { position: static; display: inline-block; width: 16px; height: 8px; }
 
@@ -3076,11 +3103,11 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
   background: var(--panel);
   border-right: 1px solid var(--line);
   padding: 8px 10px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.35;
   min-width: 0;
 }
-.tl-n { font-weight: 600; color: var(--muted); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; }
+.tl-n { font-weight: 600; color: var(--muted); font-size: 12.5px; letter-spacing: 0.06em; text-transform: uppercase; }
 .tl-user, .tl-agent { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-user { color: var(--ink); }
 .tl-user::before { content: "Caller: "; color: var(--muted); }
@@ -3104,7 +3131,7 @@ details.conn-more[open] > summary { margin-bottom: 14px; }
 .tl-span.tool { background: transparent; border: 1.5px solid var(--accent-ink); height: 10px; }
 .tl-span.cut { box-shadow: inset -3px 0 0 var(--red-ink); }
 
-.tl-note { font-size: 11.5px; color: var(--muted); margin: 8px 0 0; }
+.tl-note { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; }
 
 
 /* Transcript / Timeline toggle on a conversation. */
@@ -3356,7 +3383,7 @@ button.optcard-pic:active { transform: scale(0.985); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.itin-body span { font-size: 11.5px; color: var(--hint); }
+.itin-body span { font-size: 12.5px; color: var(--hint); }
 :is(.itin-card):focus-visible { border-radius: var(--r-sm); }
 
 /* Versions of a saved agent (Preview). Tokens only; dark mode needs nothing. */

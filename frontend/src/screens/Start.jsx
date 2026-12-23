@@ -4,6 +4,7 @@ import ErrorNote from "../components/ErrorNote.jsx";
 import StepDots from "../components/StepDots.jsx";
 import { IndustryIcon, TemplateIcon, Wand2 } from "../components/AppIcons.jsx";
 import { labelForIndustry, loadIndustries } from "./IndustryPicker.jsx";
+import Spinner from "../components/Spinner.jsx";
 
 // Industries with no authored template yet show ONE inert example card —
 // it sets the expectation that templates are per-industry without faking a
@@ -119,7 +120,7 @@ export default function Start({ cfg, onScratch, onPickTemplate, onBack }) {
 
       <h2 className="section-h">Use a template</h2>
       {err && <ErrorNote message={err} onRetry={load} />}
-      {templates === null && !err && <div className="spin" />}
+      {templates === null && !err && <Spinner />}
       {templates && (
         <div className="tlist">
           {mine.map((t) => (

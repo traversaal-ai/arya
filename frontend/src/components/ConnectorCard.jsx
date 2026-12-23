@@ -62,7 +62,7 @@ export default function ConnectorCard({
               framing sentence, a numbered recipe, a link to the long
               version. All three come from the connectors catalog. */}
           {(type.docs_hint || type.docs_steps?.length > 0) && (
-            <InfoIcon>
+            <InfoIcon label={`About ${type.label}`}>
               {/* docs_hint/docs_steps are plain strings from the catalog
                   (DB-backed, no JSX), so a site mention like composio.dev
                   is written as [composio.dev](https://composio.dev) and
