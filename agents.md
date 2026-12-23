@@ -301,6 +301,8 @@ backend/
                        Built only when both halves are live, and it appends
                        its own instruction line because a catalog prompt
                        block cannot know whether it exists.
+    call_results.py    one signed message to the company's own system when a
+                       call ends; off by default
     call_failure.py    what the caller hears when a model fails or a call
                        cannot start, and how that call ends.
     hold_line.py       "one moment" while a slow tool runs.
@@ -399,6 +401,10 @@ read by the worker at the start of every job. Shape (see any template):
                                                             // floored to 400/500 on reasoning models -
                                                             // brevity itself comes from prompt_blocks.
                                                             // voice_rules' 25-word budget)
+                                                            // optional "backup": { "provider": "gemini",
+                                                            //   "model": "…", "after_s": 8 } answers when
+                                                            // the main model fails or is silent that long;
+                                                            // another provider, model/after_s optional
   "tts":  { "model": "gpt-4o-mini-tts", "voice": "alloy" }, // openai path; voice options
                                                             // depend on the TTS model
   "local": {                                     // local path - see providers.py
@@ -455,6 +461,9 @@ read by the worker at the start of every job. Shape (see any template):
                 "website": "…", "website_context": "…" },  // wizard answers; website_context
                                                            // = fetched homepage text, folded
                                                            // into the generated prompt
+  "call_results": { "enabled": false, "url": "https://…",    // one signed POST when a call
+                    "transcript": false },                  // ends (call_results.py); secret in
+                                                            // keys.json: call_results_secret
   "greeting": "…",   // first message, spoken word-for-word via session.say();
                      // generated from `business`, editable on Options;
                      // empty -> the LLM improvises a greeting

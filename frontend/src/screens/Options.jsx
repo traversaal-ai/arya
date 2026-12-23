@@ -93,6 +93,13 @@ const CALLER_LANGUAGES = [
 const SILENCE_MIN_S = 30;
 const SILENCE_MAX_S = 1800;
 
+// Who may answer when the main language model fails (llm.backup).
+const BACKUP_PROVIDERS = [
+  ["openai", "OpenAI"],
+  ["groq", "Groq"],
+  ["gemini", "Gemini"],
+  ["local", "The local model on this server"],
+];
 const JUDGE_PROVIDER_LABEL = { openai: "OpenAI", groq: "Groq", gemini: "Gemini" };
 
 /* API key field. A saved key renders redacted (first5…last5, from the
@@ -433,6 +440,12 @@ export default function Options({
   const [evalJudges, setEvalJudges] = useState(
     cfg.evals?.judges || EVAL_JUDGES.map((j) => j.id)
   );
+  // The language model that answers when the main one fails. "" = none.
+  const [backupProv, setBackupProv] = useState(cfg.llm?.backup?.provider || "");
+  // One signed message to the company's own system when a call ends.
+  const [resultsOn, setResultsOn] = useState(!!cfg.call_results?.enabled);
+  const [resultsUrl, setResultsUrl] = useState(cfg.call_results?.url || "");
+  const [resultsText, setResultsText] = useState(!!cfg.call_results?.transcript);
   const [name, setName] = useState(cfg.name || "");
   // The brand identity the agent works under: interpolated into generated
   // prompts and printed on the written itinerary. Template-created agents
@@ -535,6 +548,9 @@ export default function Options({
   const openersId = useId();
   const openersHintId = useId();
   const evalProvId = useId();
+  const backupId = useId();
+  const backupHintId = useId();
+  const resultsUrlId = useId();
   const nameErrId = useId();
   const languageId = useId();
   const listenId = useId();
@@ -975,6 +991,12 @@ export default function Options({
         judge_provider: evalJudgeProv,
         judges: evalJudges,
       },
+      call_results: {
+        ...base.call_results,
+        enabled: resultsOn,
+        url: resultsUrl.trim(),
+        transcript: resultsText,
+      },
       name,
       business: {
         ...base.business,
@@ -1006,6 +1028,17 @@ export default function Options({
         ...(voice ? { voice } : {}),
       };
     }
+    // After the block above, which rebuilds next.llm for OpenAI. A model or
+    // wait set by hand in the file stays while the provider stays.
+    const { backup: oldBackup, ...ownLlm } = next.llm || {};
+    next.llm = backupProv && backupProv !== provider
+      ? {
+          ...ownLlm,
+          backup: oldBackup?.provider === backupProv
+            ? oldBackup
+            : { provider: backupProv },
+        }
+      : ownLlm;
     if (provider === "gemini") {
       // Own group, not the shared stt/llm/tts blocks — see the state
       // declarations. Ears are fixed, so only brain, voice model and voice.
@@ -1855,6 +1888,48 @@ export default function Options({
         </div>
       )}
 
+      <div className="field">
+        <label className="label" htmlFor={backupId}>
+          Backup language model <span className="label-opt">Optional</span>
+        </label>
+        <select
+          id={backupId}
+          className="select"
+          value={backupProv === provider ? "" : backupProv}
+          onChange={(e) => setBackupProv(e.target.value)}
+          aria-describedby={backupHintId}
+        >
+          <option value="">None</option>
+          {BACKUP_PROVIDERS.filter(([id]) => id !== provider).map(([id, label]) => (
+            <option key={id} value={id}>{label}</option>
+          ))}
+        </select>
+        <div className="hint" id={backupHintId}>
+          Answers when the main model fails or stays silent for 8 seconds. The
+          agent goes back to the main model when it works again.
+        </div>
+        {backupProv && backupProv !== provider && backupProv !== "local" && (
+          <div className="opt-extra">
+            {provider === "local" && (
+              <div className="note warn" style={{ marginBottom: 10 }}>
+                Your main model runs on your own server. When the backup
+                answers, the text of that conversation goes to{" "}
+                {JUDGE_PROVIDER_LABEL[backupProv]}.
+              </div>
+            )}
+            {!hasKey(backupProv) && (
+              <ApiKeyField
+                label={`${JUDGE_PROVIDER_LABEL[backupProv]} API key (for the backup)`}
+                name={backupProv}
+                masked={masked[backupProv]}
+                onSave={saveKey}
+                onPending={keyPending}
+              />
+            )}
+          </div>
+        )}
+      </div>
+
       <h3 className="section-h sm">Knowledge base{sectionTag("rag")}</h3>
       {/* The website is knowledge too: its homepage text becomes the
           business-context block of the system prompt. Nothing changes until
@@ -2466,6 +2541,71 @@ export default function Options({
                 </div>
               </div>
             )}
+        </OptCard>
+      </div>
+
+      <h3 className="section-h sm">After the call</h3>
+      <div className="opt-group" style={{ marginBottom: 8 }}>
+        <OptCard
+          on={resultsOn}
+          inputId="opt-results"
+          onSelect={() => setResultsOn((v) => !v)}
+          input={
+            <input
+              id="opt-results"
+              type="checkbox"
+              checked={resultsOn}
+              onChange={(e) => setResultsOn(e.target.checked)}
+            />
+          }
+          title="Send each call's result to your own system"
+          info={
+            <InfoIcon>
+              When a conversation ends, Arya sends one message to the web
+              address you give: the agent, the start and end time, and how the
+              call ended. Your system can check the signature to know it came
+              from Arya. Arya tries three times.
+            </InfoIcon>
+          }
+        >
+          {resultsOn && (
+            <div className="opt-extra">
+              <label className="label" htmlFor={resultsUrlId}>Web address</label>
+              <input
+                id={resultsUrlId}
+                className="input"
+                type="url"
+                inputMode="url"
+                value={resultsUrl}
+                onChange={(e) => setResultsUrl(e.target.value)}
+                placeholder="https://crm.example.com/arya"
+              />
+              <div className="opt-extra">
+                <ApiKeyField
+                  label="Signing secret (the same text in both systems)"
+                  name="call_results_secret"
+                  masked={masked.call_results_secret}
+                  onSave={saveKey}
+                  onPending={keyPending}
+                />
+              </div>
+              <div className="opt-extra">
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={resultsText}
+                    onChange={(e) => setResultsText(e.target.checked)}
+                  />
+                  <span>
+                    <b>Include the transcript</b>
+                    <span className="check-hint">
+                      {" "}· card and account numbers are masked
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </div>
+          )}
         </OptCard>
       </div>
 

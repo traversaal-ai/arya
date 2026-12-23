@@ -225,3 +225,49 @@ transcript of theirs in one step. The same action over the API:
 ```bash
 curl -X DELETE http://localhost:8000/api/visitors/<visitor id> -H "X-Arya-Admin-Token: <token>"
 ```
+
+## Send each call's result to your own system
+
+In **Edit agent**, open the advanced settings and turn on **Send each call's
+result to your own system**. Give the web address and a signing secret. When a
+conversation ends, Arya sends one `POST` there:
+
+```json
+{
+  "event": "call.ended",
+  "conversation_id": "5f0c…",
+  "agent_id": "agent-1a2b3c4d",
+  "agent_name": "Front desk",
+  "channel": "voice",
+  "test_call": false,
+  "started_at": "2026-12-23T09:00:00+00:00",
+  "ended_at": "2026-12-23T09:01:35+00:00",
+  "duration_s": 95,
+  "ended_reason": "user_ended"
+}
+```
+
+`channel` is `voice` or `whatsapp`. `test_call` is true for a call made from
+the builder. A `transcript` list is added only when **Include the transcript**
+is on, with card and account numbers masked.
+
+Check the signature before trusting a message:
+
+```python
+import hashlib, hmac, time
+
+def is_from_arya(secret: str, headers, raw_body: bytes) -> bool:
+    stamp = headers["X-Arya-Timestamp"]
+    if abs(time.time() - int(stamp)) > 300:
+        return False
+    mac = hmac.new(secret.encode(), stamp.encode() + b"." + raw_body, hashlib.sha256)
+    return hmac.compare_digest("sha256=" + mac.hexdigest(), headers["X-Arya-Signature"])
+```
+
+- Answer with any 2xx status within 5 seconds. Arya tries three times when your
+  system is down or busy, and not again after that. A message can arrive twice:
+  `X-Arya-Delivery` is the conversation id, so skip one you already have.
+- The address must start with `https://`, unless it is on your own network.
+- The outcome is stored on the conversation (`metadata.call_result`).
+- The signing secret stays on each machine. After you deploy an agent to an
+  engine, enter it there too.

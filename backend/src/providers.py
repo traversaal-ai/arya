@@ -51,6 +51,7 @@ from livekit.agents import (
     APIConnectOptions,
     TurnHandlingOptions,
     inference,
+    llm as llm_mod,
 )
 from livekit.agents.tokenize.basic import split_words
 from livekit.agents.voice.agent_session import SessionConnectOptions
@@ -398,7 +399,7 @@ def judge_kwargs(model: str) -> dict:
 
 def _build_local_session(
     cfg: dict, stt_cfg: dict, llm_cfg: dict, prompt: str | None, has_tools: bool,
-    *, text_only: bool = False,
+    *, text_only: bool = False, backup: dict | None = None,
 ) -> AgentSession:
     lcl_cfg = cfg.get("local", {}) or {}
     local_defaults = catalog.get("local_defaults")
@@ -472,7 +473,7 @@ def _build_local_session(
         stt_kwargs["prompt"] = prompt
 
     return _session(
-        text_only, cfg,
+        text_only, cfg, backup,
         stt=openai.STT(**stt_kwargs),
         llm=llm,
         tts=_LocalTTS(
@@ -643,7 +644,7 @@ def vad():
     return _vad
 
 
-def _session(text_only: bool, cfg: dict, **kw) -> AgentSession:
+def _session(text_only: bool, cfg: dict, backup: dict | None = None, **kw) -> AgentSession:
     """The one place an AgentSession is made.
 
     A text-only session (a WhatsApp thread: text in, text out, no audio in
@@ -659,6 +660,13 @@ def _session(text_only: bool, cfg: dict, **kw) -> AgentSession:
     worker loses nothing here.
     """
     streaming = kw["stt"].capabilities.streaming
+    if backup:
+        # The SDK switches when the main model fails or stays silent for
+        # attempt_timeout, keeps trying the main one in the background and
+        # returns to it. Once an answer has started it is never restarted on
+        # the other model: the caller has already heard part of it.
+        kw["llm"] = llm_mod.FallbackAdapter(
+            [kw["llm"], backup["llm"]], attempt_timeout=backup["after_s"])
     kw.setdefault("conn_options", _hosted_conn_options(streaming))
     if text_only:
         for k in ("stt", "tts", "expressive"):
@@ -669,16 +677,48 @@ def _session(text_only: bool, cfg: dict, **kw) -> AgentSession:
     return AgentSession(max_tool_steps=MAX_TOOL_STEPS, **kw)
 
 
+def _backup_llm(cfg: dict, keys: dict, has_tools: bool) -> dict | None:
+    """The agent's backup language model, built the way its provider builds
+    its own (so every per-model quirk below applies to it), or None. A backup
+    that cannot be built is logged and left out: it must never stop a call
+    the main model could have taken."""
+    spec = config.backup_model(cfg)
+    if spec is None:
+        return None
+    why = config.backup_problem(cfg, keys)
+    if why:
+        logger.warning(f"backup model not used: {why}")
+        return None
+    provider, model = spec["provider"], spec.get("model")
+    # llm.model belongs to the main provider, and dropping `backup` ends the
+    # recursion.
+    own = {k: v for k, v in (cfg.get("llm") or {}).items()
+           if k not in ("backup", "model")}
+    sub = cfg | {"provider": provider, "llm": own}
+    if model and provider == "openai":
+        own["model"] = model
+    elif model and provider in ("groq", "gemini"):
+        sub[provider] = (cfg.get(provider) or {}) | {"llm_model": model}
+    try:
+        llm = build_session(sub, keys, has_tools=has_tools, text_only=True).llm
+    except Exception as e:
+        logger.warning(f"backup model not used: {e}")
+        return None
+    return {"llm": llm, "after_s": float(spec.get("after_s", config.BACKUP_AFTER_S))}
+
+
 def build_session(cfg: dict, keys: dict, *, has_tools: bool,
                   text_only: bool = False) -> AgentSession:
     provider = cfg.get("provider", "openai")
     stt_cfg = cfg.get("stt", {})
     llm_cfg = cfg.get("llm", {})
     prompt = _stt_prompt(stt_cfg)
+    backup = _backup_llm(cfg, keys, has_tools)
 
     if provider == "local":
         return _build_local_session(
-            cfg, stt_cfg, llm_cfg, prompt, has_tools, text_only=text_only)
+            cfg, stt_cfg, llm_cfg, prompt, has_tools, text_only=text_only,
+            backup=backup)
 
     if provider == "groq":
         g = catalog.get("groq_defaults") | cfg.get("groq", {})
@@ -704,7 +744,7 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
         if has_tools:
             llm_kwargs["parallel_tool_calls"] = False
         return _session(
-            text_only, cfg,
+            text_only, cfg, backup,
             stt=groq.STT(**stt_kwargs),
             llm=groq.LLM(**llm_kwargs),
             tts=groq.TTS(
@@ -776,7 +816,7 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
         expressive = dict(g.get("expressive_options") or {}) if g.get("expressive") else False
 
         return _session(
-            text_only, cfg,
+            text_only, cfg, backup,
             stt=google.beta.GeminiSTT(**stt_kwargs),
             llm=google.LLM(**llm_kwargs),
             # GeminiTTS is still under `beta` in the plugin: keep the only
@@ -859,7 +899,7 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
         llm_kwargs["parallel_tool_calls"] = False
 
     return _session(
-        text_only, cfg,
+        text_only, cfg, backup,
         stt=openai.STT(**stt_kwargs),
         llm=openai.LLM(**llm_kwargs),
         tts=openai.TTS(

@@ -416,6 +416,8 @@ class KeysReq(BaseModel):
     # OAuth app for the Google Calendar connector (not a provider key).
     google_oauth_client_id: str | None = None
     google_oauth_client_secret: str | None = None
+    # Signs the call results sent to the company's own system.
+    call_results_secret: str | None = None
 
 
 @api.post("/setup/keys")

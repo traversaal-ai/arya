@@ -41,6 +41,7 @@ from livekit.agents import (
 )
 
 import call_failure
+import call_results
 import catalog
 import config
 import connectors
@@ -1898,6 +1899,9 @@ async def _run_call(ctx: JobContext):
             )
         except Exception as e:
             logger.warning(f"conversation close skipped: {e}")
+            return
+        # After the row is closed, so the result carries the final reason.
+        await call_results.deliver(cfg, keys, pool, conversation_id)
 
     ctx.add_shutdown_callback(_log_session_usage)
 

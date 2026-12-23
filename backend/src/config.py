@@ -21,6 +21,7 @@ import os
 import pathlib
 import re
 
+import call_results
 import catalog
 import secretbox
 
@@ -41,6 +42,7 @@ AGENTS_DIR = DATA_DIR / "agents"
 KEY_NAMES = (
     "openai", "groq", "gemini", "serpapi", "ares", "tavily", "mem0",
     "google_oauth_client_id", "google_oauth_client_secret",
+    "call_results_secret",  # signs what call_results.py sends
 )
 
 # Env fallbacks for technical users who prefer exporting keys over the UI;
@@ -55,6 +57,7 @@ KEY_ENV_VARS = {
     "mem0": "MEM0_API_KEY",
     "google_oauth_client_id": "GOOGLE_OAUTH_CLIENT_ID",
     "google_oauth_client_secret": "GOOGLE_OAUTH_CLIENT_SECRET",
+    "call_results_secret": "CALL_RESULTS_SECRET",
 }
 
 # Model lists, provider defaults, the search registry, and embedding
@@ -507,6 +510,45 @@ SILENCE_MIN_S = 30
 SILENCE_MAX_S = 1800
 
 
+# How long the main language model may keep a caller waiting before the backup
+# answers, in seconds (llm.backup.after_s).
+BACKUP_MIN_S = 3
+BACKUP_MAX_S = 20
+BACKUP_AFTER_S = 8
+
+
+def backup_model(cfg: dict) -> dict | None:
+    """The agent's backup language model ({provider, model?, after_s?}), or
+    None when it has none. Off unless the owner picked one: with a hosted
+    backup, a failure on a local model sends that conversation's text out."""
+    backup = (cfg.get("llm") or {}).get("backup")
+    return backup if isinstance(backup, dict) and backup.get("provider") else None
+
+
+def backup_problem(cfg: dict, keys: dict) -> str | None:
+    """Why the backup model cannot be used, or None. Never a reason to
+    refuse a call: the worker runs without the backup instead."""
+    backup = backup_model(cfg)
+    if backup is None:
+        return None
+    provider = backup["provider"]
+    if provider not in catalog.SUPPORTED_PROVIDERS:
+        return f"The backup model provider '{provider}' isn't supported."
+    if provider == cfg.get("provider", "openai"):
+        return ("The backup model must use a different provider from the main"
+                " one, or both stop together.")
+    if provider != "local" and not keys.get(provider):
+        labels = {"openai": "OpenAI", "groq": "Groq", "gemini": "Google"}
+        return f"The backup model needs the {labels[provider]} API key."
+    after = backup.get("after_s", BACKUP_AFTER_S)
+    if not isinstance(after, (int, float)) or isinstance(after, bool) or (
+        not BACKUP_MIN_S <= after <= BACKUP_MAX_S
+    ):
+        return (f"The wait before the backup model answers must be between"
+                f" {BACKUP_MIN_S} and {BACKUP_MAX_S} seconds.")
+    return None
+
+
 def connector_type(type_id: str) -> dict | None:
     """The connectors registry entry for a type id, or None if unknown."""
     return next(
@@ -656,6 +698,7 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
     problems = start_problems(cfg, keys)
     provider = cfg.get("provider", "openai")
     problems += _chunking_problems(cfg.get("rag") or {})
+    problems += filter(None, (backup_problem(cfg, keys), call_results.problem(cfg, keys)))
     cap = cfg.get("llm", {}).get("max_response_tokens")
     if cap is not None:
         # 0 = cap off; otherwise below ~50 tokens even a compliant one-
