@@ -3,6 +3,7 @@ import { getVersions, noteVersion, restoreVersion } from "../api.js";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import ErrorNote from "./ErrorNote.jsx";
 import LiveRegion from "./LiveRegion.jsx";
+import Spinner from "./Spinner.jsx";
 
 const FIRST_SHOWN = 8;
 
@@ -95,7 +96,7 @@ export default function VersionsCard({ agentId, disabled, onRestored }) {
         back to one if an edit made the agent worse. The next call uses it.
       </p>
       <ErrorNote message={err} onRetry={list ? undefined : load} className="mb-4" />
-      {!list && !err && <div className="spin" />}
+      {!list && !err && <Spinner label="Loading versions" />}
       {list?.length === 0 && (
         <p className="hint">
           No versions yet. The next change you save keeps both the agent as it
