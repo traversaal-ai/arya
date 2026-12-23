@@ -320,6 +320,13 @@ backend/
     website.py         fetch a business homepage (httpx, 8s cap) → plain text
                        (stdlib HTMLParser). Never raises; ok/error dicts.
     db.py              asyncpg pool + schema bootstrap (CREATE IF NOT EXISTS).
+    test_calls.py      scripted test calls: a JSON set (agents/test-calls/)
+                       played in text against one agent, pass or fail. Every
+                       tool is rebuilt with its definition and a body that
+                       only returns a made-up result. Repeats _run_call's
+                       setup order, so a change there belongs here too;
+                       test_scripted_calls.py compares them. Run through
+                       scripts/run_test_calls.py.
   tests/               pytest (uv run pytest from backend/): connectors
                        helpers, config.validate connector problems, and a
                        real MCP round trip against an in-process FastMCP
@@ -955,6 +962,9 @@ grounding rules when RAG is on).
   current (search tool should fire, visible in worker logs); booking → book
   a table (check_availability + create_booking round-trip); any agent with
   RAG on → upload a doc, wait for `ready`, ask about its contents.
+- What the agent says and which tools it uses, before a release:
+  `scripts/run_test_calls.py --agent <id> --set <file>`, see
+  `docs/TEST-CALLS.md`. Text only: no hearing, voice or phone line.
 - Metrics land in `backend/metrics/*.jsonl` (per-session) and
   `backend/metrics/rag.jsonl` (retrieval quality).
 - Cal.com: `uv run pytest tests/test_calcom.py` runs the whole booking flow
