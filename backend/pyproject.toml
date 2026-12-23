@@ -72,6 +72,8 @@ where = ["src"]
 "" = "src"
 
 [tool.pytest.ini_options]
+# src/test_calls.py is the scripted test calls, not a test file.
+testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 

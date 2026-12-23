@@ -486,6 +486,7 @@ the repo map, config schema, and how to add tools, templates, or providers.
 | [docs/CONNECTORS.md](docs/CONNECTORS.md) | Connect external tools: Cal.com, Google Calendar, Postgres, Composio, custom MCP servers. |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deploy an Arya engine on GCP and put your agent on the public internet (share link, embeddable widget, public call API). On AWS instead? Same guide, EC2 edition: [docs/DEPLOYMENT-AWS.md](docs/DEPLOYMENT-AWS.md). |
 | [docs/METRICS.md](docs/METRICS.md) | Every number Arya records per call: latency, usage, behavior, and the AI-judged evals. |
+| [docs/TEST-CALLS.md](docs/TEST-CALLS.md) | Play a set of scripted calls against an agent before a release: pass or fail for each. |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Every failure we've hit and the exact commands that fix it. |
 | [docs/MODEL-LICENSES.md](docs/MODEL-LICENSES.md) | Licenses of the bundled and hosted models, and your responsibilities as a deployer. |
 | [demo/README.md](demo/README.md) | A bundled demo page for testing the website widget. |
