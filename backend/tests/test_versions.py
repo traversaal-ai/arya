@@ -203,3 +203,10 @@ def test_an_unreadable_version_is_skipped(server):
 ])
 def test_differences_are_named_as_on_the_edit_screen(old, new, names):
     assert versions.changes(old, new) == names
+
+
+def test_the_backup_model_and_call_results_have_names():
+    new = {"llm": {"backup": {"provider": "gemini"}},
+           "call_results": {"enabled": True, "url": "https://crm.example.com/"}}
+    assert versions.changes({}, new) == [
+        "Backup language model", "Call results sent to your own system"]

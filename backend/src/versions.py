@@ -155,6 +155,7 @@ LABELS = {
     "local.vllm.stt_url": _EARS,
     "local.vllm.stt_model": _EARS,
     "llm": _BRAIN,
+    "llm.backup": "Backup language model",
     "groq.llm_model": _BRAIN,
     "gemini.llm_model": _BRAIN,
     "local.llm_model": _BRAIN,
@@ -183,6 +184,7 @@ LABELS = {
     "connectors": "Connectors",
     "memory": "Memory",
     "evals": "Evaluation",
+    "call_results": "Call results sent to your own system",
     "instructions": "Instructions (the prompt)",
     "business": "Business details",
 }
