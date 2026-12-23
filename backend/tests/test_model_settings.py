@@ -244,6 +244,17 @@ def test_a_switched_off_voice_is_a_problem_not_a_silent_call(monkeypatch):
     assert "gpt-4o-mini-tts" in config.validate(cfg, KEYS)[0]
 
 
+def test_a_messaging_channel_does_not_need_a_voice(monkeypatch):
+    """WhatsApp threads are text. They must not stop on the day OpenAI
+    switches its voice models off."""
+    monkeypatch.setattr(catalog, "openai_retired", lambda m, today=None: True)
+    cfg = {"provider": "openai"}
+    assert config.start_problems(cfg, KEYS)
+    assert config.start_problems(cfg, KEYS, text_only=True) == []
+    assert config.validate(cfg, KEYS, text_only=True) == []
+    assert config.start_problems(cfg, {}, text_only=True)  # still needs its key
+
+
 DAY = datetime.date
 
 

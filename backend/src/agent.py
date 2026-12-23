@@ -1151,7 +1151,7 @@ async def _run_call(ctx: JobContext):
         logger.warning(f"conversation row skipped: {e}")
 
     await catalogs
-    problems = config.start_problems(cfg, keys)
+    problems = config.start_problems(cfg, keys, text_only=bool(meta.get("channel")))
     if problems:
         await _refuse_call(ctx, " ".join(problems))
         return

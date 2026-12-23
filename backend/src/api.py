@@ -117,10 +117,11 @@ async def _connections_snapshot() -> list[dict] | None:
         return None
 
 
-async def _validate_full(cfg: dict) -> list[str]:
+async def _validate_full(cfg: dict, *, text_only: bool = False) -> list[str]:
     """config.validate() plus the connector checks (needs the DB)."""
     return config.validate(
-        cfg, config.load_keys(), connections=await _connections_snapshot()
+        cfg, config.load_keys(), connections=await _connections_snapshot(),
+        text_only=text_only,
     )
 
 
@@ -4904,7 +4905,7 @@ async def public_start_session(
     cfg = config.load_saved_agent(dep["agent_id"])
     if cfg is None:
         raise HTTPException(410, "agent no longer exists")
-    if await _validate_full(cfg):
+    if await _validate_full(cfg, text_only=bool(bridge and req and req.channel)):
         raise HTTPException(503, "agent is not currently runnable")
     # Only a bridge may name the customer. A browser that posts channel
     # fields without the bridge token gets a plain widget session, not a

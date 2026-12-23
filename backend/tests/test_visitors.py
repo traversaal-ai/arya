@@ -195,7 +195,7 @@ def session(monkeypatch):
     async def resolve(request):
         return dep
 
-    async def validate(cfg):
+    async def validate(cfg, *, text_only=False):
         return []
 
     async def start(*, agent_cfg, user_id, deployment, channel=None, external_user=None):
@@ -283,6 +283,22 @@ def mem0(monkeypatch):
     """The admin API with Mem0 faked: visitor v1 owns memories m1 and m2,
     anything else belongs to someone. Records what was changed."""
     monkeypatch.setenv("ARYA_ADMIN_TOKEN", "test-admin")
+def test_only_the_bridge_may_skip_the_voice_check(session, monkeypatch):
+    post, _ = session
+    asked = []
+
+    async def validate(cfg, *, text_only=False):
+        asked.append(text_only)
+        return []
+
+    monkeypatch.setattr(api, "_validate_full", validate)
+    body = {"channel": "whatsapp", "external_user_id": "15551234567"}
+    post(body)
+    post(body, {"X-Arya-Bridge-Token": "bridge-token"})
+    post({})
+    assert asked == [False, True, False]
+
+
     monkeypatch.setattr(api.config, "load_keys", lambda: {"mem0": "key"})
     calls = []
 
