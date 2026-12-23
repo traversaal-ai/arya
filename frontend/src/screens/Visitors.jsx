@@ -24,6 +24,7 @@ import ConvDetail, {
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import CopyField from "../components/CopyField.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
+import Spinner from "../components/Spinner.jsx";
 
 /* Visitors: the people a published agent remembers. One row per browser
    (signed widget token) or channel customer (phone number via a bridge),
@@ -233,7 +234,7 @@ export default function Visitors({
         </p>
         <CopyField label="Visitor id" value={selected} />
         {err && <ErrorNote message={err} onRetry={() => loadDetail(selected)} />}
-        {!detail && !err && <div className="spin" />}
+        {!detail && !err && <Spinner />}
         {detail && (
           <>
             <h3 className="section-h">What the agent remembers</h3>
@@ -420,7 +421,7 @@ export default function Visitors({
         </div>
       )}
       {err && <ErrorNote message={err} onRetry={loadList} />}
-      {!list && !err && <div className="spin" />}
+      {!list && !err && <Spinner />}
       {list && list.length === 0 && (
         <p className="sub">
           No visitors yet. Visitors appear after the first conversation on a published

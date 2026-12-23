@@ -63,7 +63,7 @@ function Panel({ title, figure, info, children }) {
     <div className="trend-panel">
       <div className="trend-panel-title">
         {title}
-        {info && <InfoIcon>{info}</InfoIcon>}
+        {info && <InfoIcon label={`About ${title}`}>{info}</InfoIcon>}
         <button type="button" className="trend-expand" onClick={() => setOpen(true)} aria-label={`Expand ${title}`} title="Expand">
           <svg className="trend-ic" viewBox="0 0 24 24" aria-hidden="true">
             <polyline points="15 3 21 3 21 9" />
@@ -97,7 +97,7 @@ function Panel({ title, figure, info, children }) {
           >
             <div className="trend-panel-title" id={titleId}>
               {title}
-              {info && <InfoIcon>{info}</InfoIcon>}
+              {info && <InfoIcon label={`About ${title}`}>{info}</InfoIcon>}
               <button type="button" className="trend-expand" onClick={() => setOpen(false)} aria-label="Close" title="Close">
                 <svg className="trend-ic" viewBox="0 0 24 24" aria-hidden="true">
                   <line x1="18" y1="6" x2="6" y2="18" />
@@ -172,12 +172,12 @@ export default function Trends({ tab, data, onPick, breakdown }) {
     </Panel>
   );
   const responseTime = (
-    <Panel title="Response time" info="How long the caller waits for the agent to start answering: the typical answer (p50) and the slower tail (p90, p95).">
+    <Panel title="Response time" info="How long the caller waits for the agent to start answering: a typical answer, then the slowest one in ten and one in twenty.">
       <TrendChart labels={labels} bucket={bucket} csvName="response-time" unit="s" onPick={pick(null)}
         series={[
-          { key: "p50", label: "Typical (p50)", values: s.latency.p50 },
-          { key: "p90", label: "p90", values: s.latency.p90 },
-          { key: "p95", label: "Worst (p95)", values: s.latency.p95 },
+          { key: "p50", label: "Typical", values: s.latency.p50 },
+          { key: "p90", label: "Slowest 1 in 10", values: s.latency.p90 },
+          { key: "p95", label: "Slowest 1 in 20", values: s.latency.p95 },
         ]} />
     </Panel>
   );
@@ -379,7 +379,7 @@ export default function Trends({ tab, data, onPick, breakdown }) {
             </Panel>
           </div>
           {breakdown && (
-            <Panel title="Pipeline errors by stage" info="Errors inside the speech, model and voice stages. Fatal ones ended the turn; the rest were retried and recovered.">
+            <Panel title="Errors while listening, thinking or speaking" info="Failed requests to the services that hear, think and speak for the agent. Fatal ones ended the answer; the rest were tried again and worked.">
               <PipelineErrors data={breakdown} />
             </Panel>
           )}
@@ -390,11 +390,11 @@ export default function Trends({ tab, data, onPick, breakdown }) {
     case "usage":
       body = (
         <div className="trend-pair">
-          <Panel title="LLM tokens" figure={`${fmtN(sum(s.usage.tokens_in) + sum(s.usage.tokens_out))} tokens`} info="Prompt and completion tokens reported by the model per answer. The shape of the line is what catches a runaway prompt.">
+          <Panel title="AI usage" figure={`${fmtN(sum(s.usage.tokens_in) + sum(s.usage.tokens_out))} tokens`} info="How much text the language model read and wrote, counted in tokens (about three quarters of a word each). Providers bill by it, so watch for a sudden rise.">
             <TrendChart labels={labels} bucket={bucket} csvName="tokens" mode="bars" height={140}
               series={[
-                { key: "in", label: "In", values: s.usage.tokens_in },
-                { key: "out", label: "Out", values: s.usage.tokens_out },
+                { key: "in", label: "Read", values: s.usage.tokens_in },
+                { key: "out", label: "Written", values: s.usage.tokens_out },
               ]} />
           </Panel>
           <Panel title="Spoken audio (minutes)" figure={`${fmtN(sum(s.usage.tts_minutes))} min`}>

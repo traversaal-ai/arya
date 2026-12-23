@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { getModels } from "../api.js";
+import ErrorNote from "../components/ErrorNote.jsx";
+import Spinner from "../components/Spinner.jsx";
 import StepDots from "../components/StepDots.jsx";
 import { IndustryIcon } from "../components/AppIcons.jsx";
 
@@ -39,9 +41,17 @@ export default function IndustryPicker({ initial, onPick, onBack }) {
   const [industries, setIndustries] = useState(
     industriesCache || FALLBACK_INDUSTRIES
   );
-  useEffect(() => {
-    loadIndustries().then(setIndustries);
-  }, []);
+  // "" = loading, then "ok" or "failed". Without it, a list that did not
+  // load looked like a product that knows only "Other".
+  const [state, setState] = useState(industriesCache ? "ok" : "");
+  function load() {
+    setState("");
+    loadIndustries().then((list) => {
+      setIndustries(list);
+      setState(industriesCache ? "ok" : "failed");
+    });
+  }
+  useEffect(load, []);
   return (
     <div>
       <h1 className="h-serif">
@@ -49,6 +59,14 @@ export default function IndustryPicker({ initial, onPick, onBack }) {
       </h1>
       <p className="sub">Select the industry that best describes your business.</p>
       <StepDots total={5} current={1} />
+      {state === "" && <Spinner label="Loading industries" />}
+      {state === "failed" && (
+        <ErrorNote
+          message="The list of industries didn't load. Try again, or choose Other and type yours."
+          onRetry={load}
+          className="mb-4"
+        />
+      )}
 
       <div className="cards three">
         {industries.map((ind) => {

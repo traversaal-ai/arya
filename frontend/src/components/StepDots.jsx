@@ -7,6 +7,16 @@
 // screens and can be overridden per caller.
 const DEFAULT_LABELS = ["Industry", "Template", "Details", "Settings", "Preview"];
 
+// Props for the last two screens. Picking a template skips Details, so that
+// path has four steps; counting five marked a step done that nobody saw.
+export function wizardStep(name, templateId) {
+  const labels =
+    templateId === "custom"
+      ? DEFAULT_LABELS
+      : DEFAULT_LABELS.filter((l) => l !== "Details");
+  return { labels, total: labels.length, current: labels.indexOf(name) + 1 };
+}
+
 export default function StepDots({ total, current, labels = DEFAULT_LABELS }) {
   return (
     <div className="steps-wrap">

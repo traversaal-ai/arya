@@ -9,7 +9,7 @@ import { fillVars, unfillVars } from "../promptVars.js";
 import { storeCfg, storeOptions } from "../router.js";
 import KbUpload from "../components/KbUpload.jsx";
 import InfoIcon from "../components/InfoIcon.jsx";
-import StepDots from "../components/StepDots.jsx";
+import StepDots, { wizardStep } from "../components/StepDots.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
 import Icon from "../components/Icon.jsx";
@@ -473,6 +473,7 @@ export default function Options({
   const goingRef = useRef(false);
   const [guard, setGuard] = useState(null); // null | "continue" | "back"
   const [err, setErr] = useState("");
+  const [tried, setTried] = useState(false); // Continue was pressed
   // Advanced settings disclosure: closed by default, opened by the user, or
   // by Preview's Edit agent when problems are listed (see openAdvanced).
   const [advOpen, setAdvOpen] = useState(!!openAdvanced);
@@ -1072,6 +1073,13 @@ export default function Options({
   }
 
   function next() {
+    if (blockers.length) {
+      setTried(true);
+      if (blockers[0].adv) setAdvOpen(true);
+      // After the panel has opened: a field inside a closed one takes no focus.
+      setTimeout(() => document.getElementById(blockers[0].id)?.focus(), 50);
+      return;
+    }
     // Unsaved-key guard: nothing typed into a key field is stored until
     // its Save button (or this dialog) fires — never silently lose it.
     const dirty = Object.entries(pending).filter(([, v]) => v && v.trim());
@@ -1099,6 +1107,24 @@ export default function Options({
   const nameKept =
     mode === "edit" && name.trim().toLowerCase() === savedName.trim().toLowerCase();
   const nameBlocked = !!twin && !nameKept;
+
+  // What stops Continue, in the order of the page. The button used to be
+  // greyed out without saying why.
+  const blockers = [
+    !name.trim() && { id: nameId, text: "Enter a name for the agent." },
+    nameBlocked && { id: nameId, text: "Choose a name that no other agent has." },
+    !businessName.trim() && { id: businessNameId, text: "Enter the business name." },
+    !silenceOk && {
+      id: silenceId, adv: true,
+      text: `Set the silence limit to ${SILENCE_MIN_S} to ${SILENCE_MAX_S} seconds, under Advanced settings.`,
+    },
+    !instructions.trim() && {
+      id: promptId, adv: true,
+      text: cfg.instructions
+        ? "Write the instructions, under Advanced settings."
+        : "The instructions are still being written. Wait a moment, or write them yourself under Advanced settings.",
+    },
+  ].filter(Boolean);
 
   // ── Advanced settings disclosure ────────────────────────────────────────
   // Collapsed by default, even in edit mode with abilities on: unfolding
@@ -1203,13 +1229,20 @@ export default function Options({
   return (
     <div>
       <h1 className="h-serif">
-        Name your agent and <em>pick a voice provider</em>
+        {mode === "edit" ? (
+          <>Edit <em>your agent</em></>
+        ) : (
+          <>Name your agent and <em>pick a voice provider</em></>
+        )}
       </h1>
       <p className="sub">
-        Fill in two names and paste one key. Everything else is under Advanced
-        settings. Keys are stored on your own server only.
+        {mode === "edit"
+          ? "Change the names, the voice provider or its key here."
+          : "Fill in two names and paste one key."}{" "}
+        Everything else is under Advanced settings. Keys are stored on your own
+        server only.
       </p>
-      {mode !== "edit" && <StepDots total={5} current={4} />}
+      {mode !== "edit" && <StepDots {...wizardStep("Settings", cfg.template_id)} />}
 
       {/* Core flow, deliberately short: identity, then the provider and its
           key. Everything technical sits under the Advanced disclosure
@@ -1226,7 +1259,8 @@ export default function Options({
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g. Aria"
-          aria-invalid={nameBlocked}
+          required
+          aria-invalid={nameBlocked || (tried && !name.trim())}
           aria-describedby={twin ? nameErrId : undefined}
         />
         {twin && (
@@ -1246,6 +1280,8 @@ export default function Options({
           value={businessName}
           onChange={(e) => setBusinessName(e.target.value)}
           placeholder="The brand the agent speaks for"
+          required
+          aria-invalid={tried && !businessName.trim()}
         />
       </div>
       </div>
@@ -1336,7 +1372,7 @@ export default function Options({
           }
           title="OpenAI"
           info={
-              <InfoIcon>
+              <InfoIcon label="About OpenAI">
                 OpenAI listens, thinks and speaks for your agent. To get a key:
                 <ol>
                   <li>
@@ -1382,7 +1418,7 @@ export default function Options({
           }
           title="Groq"
           info={
-              <InfoIcon>
+              <InfoIcon label="About Groq">
                 Open models hosted by Groq. Very fast, with a free tier, and
                 one key covers everything. To get a key:
                 <ol>
@@ -1426,7 +1462,7 @@ export default function Options({
           }
           title="Gemini"
           info={
-              <InfoIcon>
+              <InfoIcon label="About Gemini">
                 Google listens, thinks and speaks for your agent, with one
                 key. Its voices are the most expressive of the hosted
                 options. To get a key:
@@ -1471,7 +1507,7 @@ export default function Options({
           }
           title="Open source"
           info={
-              <InfoIcon>
+              <InfoIcon label="About open source models">
                 Free and private, no API key needed. Two backends:
                 <ol>
                   <li>
@@ -1544,7 +1580,7 @@ export default function Options({
                 </p>
                 <div className="field-row">
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={sttId}>Ears (speech to text)</label>
+                    <label className="label" htmlFor={sttId}>Listening (speech to text)</label>
                     <select
                       id={sttId}
                       aria-describedby={`${sttId}-hint`}
@@ -1561,7 +1597,7 @@ export default function Options({
                     <ModelHint id={`${sttId}-hint`} list={models?.stt} value={sttModel} />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={llmId}>Brain (language model)</label>
+                    <label className="label" htmlFor={llmId}>Thinking (language model)</label>
                     <select
                       id={llmId}
                       aria-describedby={`${llmId}-hint`}
@@ -1578,7 +1614,7 @@ export default function Options({
                     <ModelHint id={`${llmId}-hint`} list={models?.llm} value={llmModel} />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={ttsId}>Voice (text to speech)</label>
+                    <label className="label" htmlFor={ttsId}>Speaking (text to speech)</label>
                     <select
                       id={ttsId}
                       aria-describedby={`${ttsId}-hint`}
@@ -1628,7 +1664,7 @@ export default function Options({
                 </p>
                 <div className="field-row">
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={gSttId}>Ears (speech to text)</label>
+                    <label className="label" htmlFor={gSttId}>Listening (speech to text)</label>
                     {/* Fixed: Gemini has one streaming transcription model.
                         Rendered as a disabled select rather than omitted so
                         this row lines up with the OpenAI one. */}
@@ -1649,7 +1685,7 @@ export default function Options({
                     <ModelHint id={`${gSttId}-hint`} list={geminiModels?.stt} value={geminiModels?.stt?.[0]?.id} />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={gLlmId}>Brain (language model)</label>
+                    <label className="label" htmlFor={gLlmId}>Thinking (language model)</label>
                     <select
                       id={gLlmId}
                       aria-describedby={`${gLlmId}-hint`}
@@ -1666,7 +1702,7 @@ export default function Options({
                     <ModelHint id={`${gLlmId}-hint`} list={geminiModels?.llm} value={geminiLlm} />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label" htmlFor={gTtsId}>Voice (text to speech)</label>
+                    <label className="label" htmlFor={gTtsId}>Speaking (text to speech)</label>
                     <select
                       id={gTtsId}
                       aria-describedby={`${gTtsId}-hint`}
@@ -1741,7 +1777,7 @@ export default function Options({
 
                 <div className="field-row" style={{ marginTop: 14 }}>
                   <LocalStageBox
-                    label="Ears (speech to text)"
+                    label="Listening (speech to text)"
                     stage={backendEntry?.stt}
                     url={vllmSttUrl}
                     model={vllmSttModel}
@@ -1756,7 +1792,7 @@ export default function Options({
                     onCheck={() => checkLocal(`${localBackend}_stt`, vllmSttUrl)}
                   />
                   <LocalStageBox
-                    label="Brain (language model)"
+                    label="Thinking (language model)"
                     stage={backendEntry?.llm}
                     url={localBackend === "vllm" ? vllmLlmUrl : ollamaLlmUrl}
                     model={localBackend === "vllm" ? vllmLlmModel : ollamaLlmModel}
@@ -1771,7 +1807,7 @@ export default function Options({
                     }
                   />
                   <LocalStageBox
-                    label="Voice (text to speech)"
+                    label="Speaking (text to speech)"
                     preview={<VoicePreview provider="local" model="kokoro" voice="af_heart" />}
                     stage={backendEntry?.tts}
                     url={vllmTtsUrl}
@@ -1912,7 +1948,7 @@ export default function Options({
           }
           title="Answer from my documents"
           info={
-              <InfoIcon>
+              <InfoIcon label="About answering from documents">
                 Upload PDFs, Word documents or text files, and the agent uses
                 them to answer questions.
                 <br /><br />
@@ -2009,7 +2045,7 @@ export default function Options({
           }
           title="Search the live web"
           info={
-              <InfoIcon>
+              <InfoIcon label="About web search">
                 Lets the agent look up current prices, news and opening hours.
                 Pick a provider (free tiers available):
                 <ol>
@@ -2283,7 +2319,7 @@ export default function Options({
           }
           title="Remember callers between conversations"
           info={
-              <InfoIcon>
+              <InfoIcon label="About memory">
                 Preferences, past requests, and details carry over to the next
                 conversation, via Mem0 (free tier available).
                 <ol>
@@ -2355,7 +2391,7 @@ export default function Options({
           }
           title="Evaluate my agent's answers"
           info={
-              <InfoIcon>
+              <InfoIcon label="About answer checks">
                 Free measurements are always on: response speed, whether
                 answers used your documents, and how calls end. See them
                 on the <b>Dashboard</b> in the ⋮ menu. No cost, no setup.
@@ -2492,16 +2528,22 @@ export default function Options({
       </details>
 
       {err && <ErrorNote message={err} onRetry={next} retryLabel="Try again" busy={busy} />}
+      {tried && blockers.length > 0 && (
+        <div className="note warn" role="alert">
+          {blockers.length === 1 ? blockers[0].text : (
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {blockers.map((b) => <li key={b.text}>{b.text}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
 
       <div className="btn-row">
         <button className="btn ghost" onClick={back}>Back</button>
         <button
           className="btn"
           onClick={next}
-          disabled={
-            busy || !instructions.trim() || !name.trim() ||
-            !businessName.trim() || nameBlocked || !silenceOk
-          }
+          disabled={busy}
         >
           {busy ? "Saving…" : mode === "edit" ? "Update" : "Continue"}
         </button>

@@ -41,11 +41,20 @@ export default function BusinessForm({ initial, onDone, onBack }) {
   const siteHintId = useId();
   const goalId = useId();
 
+  // Continue used to sit greyed out without saying which field was empty.
+  const [tried, setTried] = useState(false);
+  const nameMissing = tried && !name.trim();
+  const goalMissing = tried && !goal.trim();
   const ready = name.trim() && goal.trim();
   const siteWarning = websiteWarning(websiteInput);
 
   async function submit() {
-    if (!ready || fetching) return;
+    if (fetching) return;
+    if (!ready) {
+      setTried(true);
+      document.getElementById(name.trim() ? goalId : nameId)?.focus();
+      return;
+    }
     let website = websiteInput.trim();
     let website_context = initial.website_context || "";
     if (website && website !== initial.website) {
@@ -113,8 +122,15 @@ export default function BusinessForm({ initial, onDone, onBack }) {
             if (e.key === "Enter" && !e.isComposing) submit();
           }}
           required
+          aria-invalid={nameMissing}
+          aria-describedby={nameMissing ? `${nameId}-e` : undefined}
           autoFocus={!customIndustryMode}
         />
+        {nameMissing && (
+          <div className="hint warn" id={`${nameId}-e`} role="alert">
+            Enter the name of the business.
+          </div>
+        )}
         {/* Seen live: "New Fitness Gym Agent" typed here made the agent
             introduce itself as "calling New Fitness Gym Agent". Non-
             blocking — a real business can legitimately end in "Agents". */}
@@ -166,7 +182,14 @@ export default function BusinessForm({ initial, onDone, onBack }) {
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
           required
+          aria-invalid={goalMissing}
+          aria-describedby={goalMissing ? `${goalId}-e` : undefined}
         />
+        {goalMissing && (
+          <div className="hint warn" id={`${goalId}-e`} role="alert">
+            Say in a sentence what the agent should do.
+          </div>
+        )}
       </div>
       </div>
 
@@ -174,7 +197,7 @@ export default function BusinessForm({ initial, onDone, onBack }) {
         <button className="btn ghost" onClick={onBack} disabled={fetching}>
           Back
         </button>
-        <button className="btn" onClick={submit} disabled={!ready || fetching}>
+        <button className="btn" onClick={submit} disabled={fetching}>
           {fetching ? "Reading your website…" : "Continue"}
         </button>
       </div>
