@@ -32,6 +32,8 @@ import {
   Connecting,
   EndCallButton,
   MicToggle,
+  AGENT_LOADING_MS,
+  NO_AGENT_MS,
   STATE_ANNOUNCE,
   STATE_TEXT,
 } from "../call/CallControls.jsx";
@@ -100,10 +102,28 @@ function OrbBridge({ onState, varEl, active }) {
   ) : null;
 }
 
-/* The agent was in the room and left while the room stayed open: report it
-   once it has been gone for AGENT_GONE_MS. Renders nothing. */
-function AgentWatch({ onGone }) {
+/* Reports an agent that never answers (no worker running, or one that joins
+   and does not get ready), and one that was in the room and left while the
+   room stayed open, once it has been gone for AGENT_GONE_MS. Renders
+   nothing. */
+function AgentWatch({ onGone, onNever, ended }) {
   const room = useRoomContext();
+  const { state, agent } = useVoiceAssistant();
+  const [answered, setAnswered] = useState(false);
+  const joined = !!agent;
+  const ready = ["listening", "thinking", "speaking"].includes(state);
+  const onNeverRef = useRef(onNever);
+  onNeverRef.current = onNever;
+  useEffect(() => {
+    if (ready) setAnswered(true);
+  }, [ready]);
+  useEffect(() => {
+    if (answered || ended) return;
+    const t = setTimeout(
+      () => onNeverRef.current(), joined ? AGENT_LOADING_MS : NO_AGENT_MS
+    );
+    return () => clearTimeout(t);
+  }, [answered, ended, joined]);
   const onGoneRef = useRef(onGone);
   onGoneRef.current = onGone;
   useEffect(() => {
@@ -233,6 +253,12 @@ export default function Widget() {
   const [agentState, setAgentState] = useState("idle");
   const heroRef = useRef(null);
   const mainRef = useRef(null);
+  const wantFocus = useRef(false); // the host opened the panel
+  useEffect(() => {
+    if (!wantFocus.current || !mainRef.current) return;
+    wantFocus.current = false;
+    mainRef.current.focus();
+  });
 
   const live = !!conv;
   // Both widget surfaces (framed and standalone share link) show the same
@@ -272,7 +298,10 @@ export default function Widget() {
     else fail({ code: "key_revoked" });
   }, []);
 
+  const closedRef = useRef(false); // the host page has the panel closed
+
   async function start() {
+    closedRef.current = false;
     setStarting(true);
     setErr("");
     setEnded(false);
@@ -280,6 +309,12 @@ export default function Widget() {
     setAgentState("idle");
     try {
       const s = await startSession();
+      if (closedRef.current) {
+        // Closed while this was on its way. Going on would open the
+        // microphone behind a panel nobody can see.
+        endSession(s.conversation_id).catch(() => {});
+        return;
+      }
       setConv(s);
       notifyHost("widget:conversationStarted", { sessionId: s.conversation_id });
     } catch (e) {
@@ -367,10 +402,12 @@ export default function Widget() {
       if (!d || d.source !== "arya-host" || d.v !== 1) return;
       if (d.type === "host:view") {
         const mode = d.payload?.mode;
+        closedRef.current = mode === "closed";
         if (mode === "mini") setMini(true);
         else if (mode === "open") {
           setMini(false);
-          mainRef.current?.focus();
+          if (mainRef.current) mainRef.current.focus();
+          else wantFocus.current = true; // still loading
         } else if (mode === "closed") {
           setMini(false);
           // No invisible hot-mic: closing the widget ends a live call.
@@ -381,6 +418,17 @@ export default function Widget() {
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
   }, []);
+
+  // Escape closes the panel, but never a live call: that has its own button.
+  const inCall = live && !ended;
+  useEffect(() => {
+    if (!FRAMED || inCall) return;
+    const onKey = (e) => {
+      if (e.key === "Escape" && !e.defaultPrevented) notifyHost("widget:close");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inCall]);
 
   // A pill with a finished call in it is dead UI — retreat to the launcher.
   useEffect(() => {
@@ -434,7 +482,9 @@ export default function Widget() {
           <div className="embed-hero">
             <Orb state="idle" />
             <h1 className="heroname">{agent.name}</h1>
-            <div className="herostate">{starting ? "Connecting…" : ""}</div>
+            <div className="herostate" role="status">
+              {starting ? "Connecting…" : `Press to talk to ${agent.name}`}
+            </div>
             <CallButton
               busy={starting}
               onClick={start}
@@ -458,7 +508,11 @@ export default function Widget() {
           onError={onError}
         >
           <RoomAudioRenderer />
-          <AgentWatch onGone={() => finish("connection_lost")} />
+          <AgentWatch
+            onGone={() => finish("connection_lost")}
+            onNever={connectFailed}
+            ended={ended}
+          />
           <StandaloneLive
             agent={agent}
             ended={ended}
@@ -559,7 +613,11 @@ export default function Widget() {
               onError={onError}
             >
               <RoomAudioRenderer />
-              <AgentWatch onGone={() => finish("connection_lost")} />
+              <AgentWatch
+                onGone={() => finish("connection_lost")}
+                onNever={connectFailed}
+                ended={ended}
+              />
               <OrbBridge onState={setAgentState} varEl={heroRef} active={!ended} />
               <FramedLive
                 ended={ended}

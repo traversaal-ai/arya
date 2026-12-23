@@ -20,16 +20,12 @@ import {
   Connecting,
   EndCallButton,
   MicToggle,
+  AGENT_LOADING_MS,
+  NO_AGENT_MS,
   STATE_ANNOUNCE,
   STATE_TEXT,
   fmtDuration,
 } from "../call/CallControls.jsx";
-
-// How long to wait before saying the call did not connect. An agent that has
-// joined but is still loading gets longer: models that run on this server can
-// take a while on the first call.
-const NO_AGENT_MS = 30000;
-const AGENT_LOADING_MS = 90000;
 
 /* What the call actually contained, in the slot the disabled input used to
    occupy. This is the last thing every user sees in the product's core loop;
