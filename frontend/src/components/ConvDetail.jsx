@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   deleteConversation,
   getConvMessages,
@@ -12,8 +12,10 @@ import SourceCards from "./SourceCards.jsx";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import CopyField from "./CopyField.jsx";
 import ErrorNote from "./ErrorNote.jsx";
+import Icon from "./Icon.jsx";
 import { hostOf, safeHref } from "../safeHref.js";
 import { withWrittenAddresses } from "../spokenEmail.js";
+import Spinner from "./Spinner.jsx";
 
 /* One conversation, fully opened: transcript + per-turn latency badges +
    the call's eval verdicts. Shared by History (its old inline detail view
@@ -68,6 +70,7 @@ export function evalScore(evals) {
    connection lost a timeout or media failure with no leave. Best effort,
                    not a fact: a backgrounded mobile browser can look the
                    same, hence the softer wording
+   error           a model kept failing, or the call could not be set up
    unknown         nothing was recorded (crash, restart, or a call from
                    before this tracking existed). Deliberately not a claim
                    about what happened, which is why the old
@@ -77,6 +80,7 @@ const ENDING_LABEL = {
   inactivity: "ended after silence",
   time_limit: "hit the time limit",
   connection_lost: "connection lost",
+  error: "ended by an error",
   unknown: "unknown",
 };
 
@@ -218,6 +222,62 @@ function TurnLatency({ metrics, prevUserMetrics }) {
         </div>
       )}
     </details>
+  );
+}
+
+// Per-answer marks: the judge's accuracy and relevancy for THIS reply, a
+// spoken-format flag, and whether the caller cut it off. The document checks
+// are there only on answers that received excerpts: faithful to them, excerpts
+// fit the question, and whether the answer drew on them. [class, text, reason]
+function turnMarks({ cut, tv, vf, perTurn }) {
+  const judged = (label, j) =>
+    [j.verdict, `${label} ${VERDICT_GLYPH[j.verdict] || "?"}`, j.reasoning];
+  return [
+    cut && ["cut", "cut off", "The caller started talking and this reply was cut short."],
+    tv && perTurn.includes("accuracy") && judged("accuracy", tv.accuracy),
+    tv && perTurn.includes("relevancy") && judged("relevancy", tv.relevancy),
+    tv?.faithfulness && judged("faithful", tv.faithfulness),
+    tv?.context_relevance && judged("context", tv.context_relevance),
+    tv && "used_context" in tv && [
+      tv.used_context ? "pass" : "flag",
+      `documents ${tv.used_context ? "used" : "not used"}`,
+      `The judge read this answer as ${tv.used_context ? "" : "not "}drawing on the document excerpts it was given.`,
+    ],
+    vf && [
+      "flag", `spoken format: ${vf.issues.join(", ")}`,
+      "This text reads badly when spoken aloud.",
+    ],
+  ].filter(Boolean);
+}
+
+// Each mark opens its reason below the row. The reason used to be in a
+// tooltip, which a phone and a keyboard cannot reach.
+function TurnMarks({ marks }) {
+  const [open, setOpen] = useState(null);
+  const whyId = useId();
+  if (!marks.length) return null;
+  const why = marks.find(([, text]) => text === open)?.[2];
+  return (
+    <>
+      <div className="turn-marks">
+        {marks.map(([cls, text, reason]) => (
+          <button
+            key={text}
+            type="button"
+            className={`tmark ${cls}`}
+            title={reason}
+            aria-expanded={open === text}
+            aria-controls={whyId}
+            onClick={() => setOpen(open === text ? null : text)}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+      <div className="tmark-why" id={whyId} role="status">
+        {open && (why || "No reason was recorded.")}
+      </div>
+    </>
   );
 }
 
@@ -373,21 +433,6 @@ export default function ConvDetail({
           </>
         )}
       </p>
-      {/* The full id with a copy affordance, and the way to everything
-          else this person said. Only where the Visitors screen is not
-          already the context. Visitor ids are not secrets. */}
-      {onVisitor && conv.user_id && (
-        <div className="conv-visitor">
-          <CopyField label="Visitor id" value={conv.user_id} />
-          <button
-            type="button"
-            className="linkish"
-            onClick={() => onVisitor(conv.user_id)}
-          >
-            See all conversations from this visitor
-          </button>
-        </div>
-      )}
       {stats && (
         <p className="conv-stats">
           {stats.turns} turns
@@ -491,7 +536,7 @@ export default function ConvDetail({
         </div>
       )}
       {err && <ErrorNote message={err} onRetry={load} />}
-      {!messages && !err && <div className="spin" />}
+      {!messages && !err && <Spinner />}
       {messages && messages.length === 0 && (
         <p className="sub">No messages were recorded for this call.</p>
       )}
@@ -515,7 +560,7 @@ export default function ConvDetail({
       )}
       {messages && view === "timeline" && <Timeline fetch={timelineFetch} />}
       {messages && view === "transcript" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="conv-log">
           {messages.map((m, i) => {
             // The stage breakdown pairs an answer with the user turn it
             // responded to — "hearing" time lives on the USER message.
@@ -541,77 +586,7 @@ export default function ConvDetail({
                     <TurnLatency metrics={m.metrics} prevUserMetrics={prev} />
                   )}
                 </div>
-                {/* Per-answer marks: the judge's accuracy and relevancy for
-                    THIS reply, a spoken-format flag, and whether the caller
-                    cut it off. Hover for the reasoning. */}
-                {(tv || vf || cut) && (
-                  <div className="turn-marks">
-                    {cut && (
-                      <span
-                        className="tmark cut"
-                        title="The caller started talking and this reply was cut short"
-                      >
-                        cut off
-                      </span>
-                    )}
-                    {tv && perTurn.includes("accuracy") && (
-                      <span
-                        className={`tmark ${tv.accuracy.verdict}`}
-                        title={tv.accuracy.reasoning}
-                      >
-                        accuracy {VERDICT_GLYPH[tv.accuracy.verdict] || "?"}
-                      </span>
-                    )}
-                    {tv && perTurn.includes("relevancy") && (
-                      <span
-                        className={`tmark ${tv.relevancy.verdict}`}
-                        title={tv.relevancy.reasoning}
-                      >
-                        relevancy {VERDICT_GLYPH[tv.relevancy.verdict] || "?"}
-                      </span>
-                    )}
-                    {/* The document checks, only on answers that received
-                        excerpts: faithful to them, excerpts fit the
-                        question, and the judge's reading of whether the
-                        answer drew on them. */}
-                    {tv && tv.faithfulness && (
-                      <span
-                        className={`tmark ${tv.faithfulness.verdict}`}
-                        title={tv.faithfulness.reasoning}
-                      >
-                        faithful {VERDICT_GLYPH[tv.faithfulness.verdict] || "?"}
-                      </span>
-                    )}
-                    {tv && tv.context_relevance && (
-                      <span
-                        className={`tmark ${tv.context_relevance.verdict}`}
-                        title={tv.context_relevance.reasoning}
-                      >
-                        context {VERDICT_GLYPH[tv.context_relevance.verdict] || "?"}
-                      </span>
-                    )}
-                    {tv && "used_context" in tv && (
-                      <span
-                        className={`tmark ${tv.used_context ? "pass" : "flag"}`}
-                        title={
-                          tv.used_context
-                            ? "The judge read this answer as drawing on the document excerpts it was given"
-                            : "The judge read this answer as not drawing on the document excerpts it was given"
-                        }
-                      >
-                        documents {tv.used_context ? "used" : "not used"}
-                      </span>
-                    )}
-                    {vf && (
-                      <span
-                        className="tmark flag"
-                        title="This text reads badly when spoken aloud"
-                      >
-                        spoken format: {vf.issues.join(", ")}
-                      </span>
-                    )}
-                  </div>
-                )}
+                <TurnMarks marks={turnMarks({ cut, tv, vf, perTurn })} />
                 {/* Same components as the builder's live transcript, in
                     their default presentation: plain option rows, doc
                     chips and the "Web sources" chip popover. The clickable
@@ -631,13 +606,29 @@ export default function ConvDetail({
         <div className="sum" style={{ marginTop: 18 }}>
           <a
             className="chip chip-btn itin-btn"
-            href={`/api/artifacts/${conv.artifact_id}`}
+            href={`/api/artifacts/${encodeURIComponent(conv.artifact_id)}`}
             target="_blank"
             rel="noreferrer"
             title={conv.artifact_title || "Itinerary"}
           >
-            ✈️ View itinerary
+            <Icon name="file" className="inline" /> View itinerary
           </a>
+        </div>
+      )}
+      {/* The full id with a copy affordance, and the way to everything else
+          this person said. Only where the Visitors screen is not already the
+          context, and below the conversation, which is what people came for.
+          Visitor ids are not secrets. */}
+      {onVisitor && conv.user_id && (
+        <div className="conv-visitor">
+          <CopyField label="Visitor id" value={conv.user_id} />
+          <button
+            type="button"
+            className="linkish"
+            onClick={() => onVisitor(conv.user_id)}
+          >
+            See all conversations from this visitor
+          </button>
         </div>
       )}
       <div className="btn-row">
@@ -650,7 +641,7 @@ export default function ConvDetail({
             onClick={() => exportChat(conv, messages, stats)}
             disabled={busy}
           >
-            Export chat
+            Export conversation
           </button>
         )}
         {onDeleted && (
@@ -659,7 +650,7 @@ export default function ConvDetail({
             onClick={() => setConfirmOpen(true)}
             disabled={busy}
           >
-            {busy ? "Deleting…" : "Delete chat"}
+            {busy ? "Deleting…" : "Delete conversation"}
           </button>
         )}
       </div>

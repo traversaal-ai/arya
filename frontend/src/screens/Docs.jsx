@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getDoc } from "../api.js";
 import ErrorNote from "../components/ErrorNote.jsx";
 import Markdown from "../components/Markdown.jsx";
+import Spinner from "../components/Spinner.jsx";
 
 /* Operator docs, served by the running build (see _DOCS in api.py) rather
    than linked to GitHub: the repo is private, so a link would 404 for
@@ -25,7 +26,7 @@ export default function Docs({ name = "deployment", onBack }) {
   return (
     <div>
       {err && <ErrorNote message={err} onRetry={load} />}
-      {!doc && !err && <div className="spin" />}
+      {!doc && !err && <Spinner />}
       {doc && (
         <div className="md">
           <Markdown text={doc.markdown} />

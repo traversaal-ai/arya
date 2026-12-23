@@ -1,22 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   activateAgent,
+  endConversation,
   getHealth,
   getTemplate,
-  setAdminToken,
+  signIn,
   startConversation,
 } from "./api.js";
 import {
   NEEDS_CFG,
   SCREEN_TITLES,
   loadCfg,
+  loadOptions,
+  loadOptionsDraft,
   loadPublishFor,
   storeCfg,
+  storeOptions,
   storePublishFor,
   useHashRoute,
 } from "./router.js";
 import ErrorNote from "./components/ErrorNote.jsx";
 import LiveRegion from "./components/LiveRegion.jsx";
+import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import ConfirmDialog from "./components/ConfirmDialog.jsx";
 import ThemeToggle from "./components/ThemeToggle.jsx";
 import Menu from "./components/Menu.jsx";
@@ -60,12 +65,22 @@ export default function App() {
   const [apiUp, setApiUp] = useState(null);
   // How Options was reached: "create" = wizard/template flow (Back walks the
   // wizard, button says Continue); "preview" = editing an existing agent
-  // (Back returns to Preview, button says Update).
-  const [optionsFrom, setOptionsFrom] = useState("create");
+  // (Back returns to Preview, button says Update). Survives a refresh, like
+  // cfg does.
+  const [optionsFrom, setOptionsFromState] = useState(
+    () => loadOptions().from || "create"
+  );
+  // Every deliberate way into Settings goes through here, so it is also
+  // where a draft left over from an earlier visit is dropped.
+  const setOptionsFrom = useCallback((from) => {
+    setOptionsFromState(from);
+    storeOptions({ from, draft: null });
+  }, []);
   // Preview's Edit agent asks Settings to open its Advanced panel when the
   // problem list is showing; every other route into Settings leaves it shut.
   const [optionsAdvanced, setOptionsAdvanced] = useState(false);
   const [actionErr, setActionErr] = useState(null); // {message, retry}
+  const [creating, setCreating] = useState(false); // the wizard is loading
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveDest, setLeaveDest] = useState(null); // where the guard was headed
   // Conversations shows a transcript detail view in-place; the topbar menu
@@ -76,13 +91,22 @@ export default function App() {
   // local, else an engine id). Consumed once by the screen; a refresh on
   // #/visitors lands on the list, which is fine.
   const [visitorFocus, setVisitorFocus] = useState(null);
+  // Edits typed into Settings before a refresh win over the saved cfg.
+  const optionsCfg = useMemo(
+    () => (screen === "options" && cfg && loadOptionsDraft(cfg.id)) || cfg,
+    [screen, cfg]
+  );
+  // The conversation AgentWindow has already ended, so the clean-up below
+  // does not end it a second time.
+  const endedConvRef = useRef(null);
   // Which agent Share & embed is showing + where Back returns to. Keyed by
   // id (not cfg) and persisted, so a refresh can't silently swap agents.
   const [publishFor, setPublishFor] = useState(loadPublishFor);
-  // Deployed builders are gated by ARYA_ADMIN_TOKEN; any 401 from api.js
-  // raises this. Locally (no token set server-side) it never fires.
+  // The builder is locked by ARYA_ADMIN_TOKEN; any 401 from api.js raises
+  // this until the browser has signed in.
   const [adminNeeded, setAdminNeeded] = useState(false);
   const [adminInput, setAdminInput] = useState("");
+  const [adminErr, setAdminErr] = useState("");
 
   const mainRef = useRef(null);
   const mountedRef = useRef(false);
@@ -139,6 +163,16 @@ export default function App() {
     }
   }, [screen, publishFor, navigate]);
 
+  // The browser's Back button leaves the call screen without going through
+  // its menu. The room would stay open with the agent in it, so end it here.
+  useEffect(() => {
+    if (screen === "call" || !conv) return;
+    if (endedConvRef.current !== conv.conversation_id) {
+      endConversation(conv.conversation_id).catch(() => {});
+    }
+    setConv(null);
+  }, [screen, conv]);
+
   // Deferred cfg discard (see leaveTo): clearing cfg BEFORE navigating raced
   // the NEEDS_CFG guard — but clearing it on ANY arrival at a cfg-free screen
   // broke Home outright: createNew/openSaved set cfg while the hash is still
@@ -183,7 +217,9 @@ export default function App() {
       mountedRef.current = true; // don't steal focus on first paint
       return;
     }
-    mainRef.current?.focus();
+    // Focus alone scrolled the new screen's title under the sticky top bar.
+    mainRef.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
   }, [screen]);
 
   async function pickTemplate(id) {
@@ -220,6 +256,8 @@ export default function App() {
   }
 
   async function createNew() {
+    if (creating) return;
+    setCreating(true);
     try {
       const base = await getTemplate("_base");
       setCfg({ ...base, id: mintId(), template_id: base.id });
@@ -227,14 +265,42 @@ export default function App() {
       navigate("industry");
     } catch (e) {
       setActionErr({
-        message: `Couldn't start the wizard: ${e.message}`,
+        message: `Couldn't start a new agent: ${e.message}`,
         retry: createNew,
+      });
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  // Into the form for an agent built from scratch. Someone who opened a
+  // template first and came back still has that template in hand: its tools
+  // and settings must not end up in the new agent.
+  async function startDetails(business) {
+    try {
+      if (cfg.template_id === "custom") setCfg({ ...cfg, business });
+      else {
+        const base = await getTemplate("_base");
+        setCfg({
+          ...base,
+          id: mintId(),
+          template_id: base.id,
+          business: { ...base.business, industry: business?.industry },
+        });
+      }
+      setActionErr(null);
+      navigate("details");
+    } catch (e) {
+      setActionErr({
+        message: `Couldn't start a new agent: ${e.message}`,
+        retry: () => startDetails(business),
       });
     }
   }
 
   function openSaved(config) {
     setCfg(config);
+    setOptionsFrom("preview");
     navigate("preview");
   }
 
@@ -246,6 +312,7 @@ export default function App() {
     try {
       const res = await activateAgent(agentId);
       setCfg(res.config);
+      setOptionsFrom("preview");
       setActionErr(null);
       navigate("preview");
     } catch (e) {
@@ -327,7 +394,7 @@ export default function App() {
     try {
       const res = await activateAgent(publishFor.agentId);
       setCfg(res.config);
-      if (dest === "options") setOptionsFrom("preview");
+      setOptionsFrom("preview");
       setActionErr(null);
       navigate(dest);
     } catch (e) {
@@ -421,7 +488,7 @@ export default function App() {
     // Room + token are created only when the green call button is pressed —
     // dispatch fires on room creation, so no worker runs until then. Also
     // used for "Call again". Throws on failure; AgentWindow shows the error.
-    const c = await startConversation();
+    const c = await startConversation(cfg?.id);
     setConv(c);
   }
 
@@ -432,16 +499,81 @@ export default function App() {
     navigate("options");
   }
 
+  // The three app-wide messages. Built once because the call screen is a
+  // separate layout and used to show none of them.
+  const banners = [
+    apiUp === false && (
+      <ErrorNote
+        key="api"
+        message="Arya is not running, or this page can't reach it. Ask the person who set it up to start it. This message goes away by itself once Arya is back."
+        details="Start it with: docker compose up -d in the Arya folder. The README has a troubleshooting section."
+        onRetry={checkHealth}
+        retryLabel="Check again"
+        style={{ marginBottom: 18 }}
+      />
+    ),
+    adminNeeded && (
+      <form
+        key="admin"
+        className="note warn"
+        style={{ marginBottom: 18 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!adminInput.trim()) return;
+          // Reload so every screen refetches, now signed in.
+          signIn(adminInput)
+            .then(() => location.reload())
+            .catch((err) => setAdminErr(err.message));
+        }}
+      >
+        <b>Sign in to continue.</b> Enter the admin token. The person who
+        set Arya up has it.
+        <details className="note-more">
+          <summary>Details</summary>
+          It is the ARYA_ADMIN_TOKEN line in the .env file that
+          scripts/init.sh created.
+        </details>
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <input
+            className="input"
+            type="password"
+            value={adminInput}
+            onChange={(e) => setAdminInput(e.target.value)}
+            placeholder="Admin token"
+            aria-label="Admin token"
+          />
+          <button className="btn slim" type="submit">
+            Unlock
+          </button>
+        </div>
+        {adminErr && <div role="alert" style={{ marginTop: 8 }}>{adminErr}</div>}
+      </form>
+    ),
+    // Signed out, every action fails for the one reason shown above.
+    actionErr && !adminNeeded && (
+      <ErrorNote
+        key="action"
+        message={actionErr.message}
+        onRetry={actionErr.retry}
+        style={{ marginBottom: 18 }}
+      />
+    ),
+  ].filter(Boolean);
 
   if (screen === "call" && cfg) {
     // conv === null → ready state (no room yet). key= remounts the window
     // per call, resetting transcript + ended state.
     return (
+      <ErrorBoundary key="call" onHome={() => { setConv(null); goHome(); }}>
       <AgentWindow
         key={conv ? conv.room : "ready"}
         cfg={cfg}
         conv={conv}
+        banner={banners.length > 0 ? banners : null}
         onStartCall={startCall}
+        onEnded={(id) => {
+          endedConvRef.current = id;
+        }}
         onEdit={editAgent}
         onPreview={() => {
           setConv(null);
@@ -470,6 +602,7 @@ export default function App() {
           goHome();
         }}
       />
+      </ErrorBoundary>
     );
   }
 
@@ -483,10 +616,10 @@ export default function App() {
           type="button"
           className="brand brand-btn"
           onClick={() => leaveTo("home")}
+          aria-label="Arya, home"
         >
           <BrandMark />
           <span className="brand-word" translate="no">arya</span>
-          <span className="sr-only">Arya, home</span>
         </button>
         <div className="spacer"></div>
         {/* Per-screen menu (user-specified matrix): wizard steps and the
@@ -504,63 +637,24 @@ export default function App() {
           tabIndex={-1}
           className={
             "content-col" +
-            (["home", "history", "insights", "visitors", "deployments", "docs", "docsConnectors"].includes(screen)
+            (["home", "history", "insights", "visitors", "deployments", "docs", "docsConnectors", "docsChannels"].includes(screen)
               ? " wide"
               : "")
           }
         >
-          {apiUp === false && (
-            <ErrorNote
-              message="Can't reach the backend. Make sure the stack is running (docker compose up). This clears by itself once it's up, or check the README's troubleshooting section."
-              onRetry={checkHealth}
-              retryLabel="Check again"
-              style={{ marginBottom: 18 }}
-            />
-          )}
-          {adminNeeded && (
-            <form
-              className="note warn"
-              style={{ marginBottom: 18 }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!adminInput.trim()) return;
-                setAdminToken(adminInput);
-                // Reload so every screen refetches with the header attached.
-                location.reload();
-              }}
-            >
-              <b>This builder is protected.</b> Enter the admin token
-              (ARYA_ADMIN_TOKEN) to continue.
-              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                <input
-                  className="input"
-                  type="password"
-                  value={adminInput}
-                  onChange={(e) => setAdminInput(e.target.value)}
-                  placeholder="Admin token"
-                  aria-label="Admin token"
-                />
-                <button className="btn slim" type="submit">
-                  Unlock
-                </button>
-              </div>
-            </form>
-          )}
-          {actionErr && (
-            <ErrorNote
-              message={actionErr.message}
-              onRetry={actionErr.retry}
-              style={{ marginBottom: 18 }}
-            />
-          )}
+          {banners}
 
+          {/* Until the owner has signed in, a screen can only show that its
+              own request was refused. Signing in reloads the page. */}
+          {!adminNeeded && (
+          <ErrorBoundary key={screen} onHome={goHome}>
           {screen === "home" && (
-            <Home onCreateNew={createNew} onOpenSaved={openSaved} />
+            <Home onCreateNew={createNew} creating={creating} onOpenSaved={openSaved} />
           )}
           {screen === "start" && cfg && (
             <Start
               cfg={cfg}
-              onScratch={() => navigate("details")}
+              onScratch={() => startDetails(cfg.business)}
               onPickTemplate={pickTemplate}
               onBack={() => navigate("industry")}
             />
@@ -606,6 +700,9 @@ export default function App() {
           )}
           {screen === "docsConnectors" && (
             <Docs name="connectors" onBack={() => goBack()} />
+          )}
+          {screen === "docsChannels" && (
+            <Docs name="channels" onBack={() => goBack()} />
           )}
           {screen === "publish" && publishFor && (
             <Publish
@@ -654,14 +751,16 @@ export default function App() {
                 const prev = cfg.business?.industry;
                 const keepCustom =
                   industry === "" && prev && !labelForIndustry(prev);
-                setCfg({
-                  ...cfg,
-                  business: {
-                    ...cfg.business,
-                    industry: keepCustom ? prev : industry,
-                  },
-                });
-                navigate(industry === "" ? "details" : "start");
+                const business = {
+                  ...cfg.business,
+                  industry: keepCustom ? prev : industry,
+                };
+                if (industry === "") {
+                  startDetails(business);
+                  return;
+                }
+                setCfg({ ...cfg, business });
+                navigate("start");
               }}
             />
           )}
@@ -697,10 +796,12 @@ export default function App() {
           )}
           {screen === "options" && cfg && (
             <Options
-              cfg={cfg}
+              cfg={optionsCfg}
+              savedName={cfg.name || ""}
               mode={optionsFrom === "preview" ? "edit" : "create"}
               openAdvanced={optionsAdvanced}
-              onBack={() =>
+              onBack={() => {
+                storeOptions({ draft: null });
                 // Edit flow returns to Preview; the creation flow walks the
                 // wizard back (template_id tells custom from template).
                 navigate(
@@ -709,9 +810,10 @@ export default function App() {
                     : cfg.template_id === "custom"
                       ? "details"
                       : "start"
-                )
-              }
+                );
+              }}
               onDone={(next) => {
+                storeOptions({ draft: null });
                 setCfg(next);
                 navigate("preview");
               }}
@@ -720,6 +822,7 @@ export default function App() {
           {screen === "preview" && cfg && (
             <Preview
               cfg={cfg}
+              isNew={optionsFrom === "create"}
               onBack={(withProblems) => {
                 setOptionsFrom("preview");
                 setOptionsAdvanced(withProblems === true);
@@ -740,6 +843,8 @@ export default function App() {
               }}
               onPublish={() => openPublish(cfg.id, "preview")}
             />
+          )}
+          </ErrorBoundary>
           )}
         </main>
       </div>

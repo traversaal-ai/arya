@@ -1,7 +1,7 @@
 /* A deliberately partial markdown renderer for the operator docs.
 
    It renders exactly what docs/*.md actually uses: #/##/### headings,
-   paragraphs, "-" lists, ``` fences, | tables |, **bold**, `code`, and
+   paragraphs, "-" and "1." lists, ``` fences, | tables |, **bold**, `code`, and
    [text](url). Anything else falls through as literal text — never a
    crash, never innerHTML (React elements only, so there is no XSS
    surface by construction).
@@ -12,6 +12,8 @@
    If the docs ever grow real markdown (nested lists, footnotes, HTML),
    swap this file for react-markdown + remark-gfm — nothing outside it
    knows the difference. */
+
+import { safeLink } from "../safeHref.js";
 
 // **bold** · `code` · [text](url) — everything else passes through.
 // Exported: ConnectorCard reuses this alone to linkify plain strings that
@@ -26,8 +28,10 @@ export function inline(text) {
     if (p.startsWith("`") && p.endsWith("`")) return <code key={i}>{p.slice(1, -1)}</code>;
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(p);
     if (link) {
+      const href = safeLink(link[2]);
+      if (!href) return link[1];
       return (
-        <a key={i} href={link[2]} target="_blank" rel="noreferrer">
+        <a key={i} href={href} target="_blank" rel="noreferrer">
           {link[1]}
         </a>
       );
@@ -63,12 +67,14 @@ export default function Markdown({ text }) {
   };
   const flushList = () => {
     if (list) {
+      const items = list.items.map((item, n) => <li key={n}>{inline(item)}</li>);
       out.push(
-        <ul key={out.length}>
-          {list.map((item, n) => (
-            <li key={n}>{inline(item)}</li>
-          ))}
-        </ul>
+        list.start != null ? (
+          // `start` keeps the guide's own numbering across a heading.
+          <ol key={out.length} start={list.start}>{items}</ol>
+        ) : (
+          <ul key={out.length}>{items}</ul>
+        )
       );
       list = null;
     }
@@ -145,12 +151,21 @@ export default function Markdown({ text }) {
       continue;
     }
 
-    const item = /^\s*[-*]\s+(.*)$/.exec(line);
+    const item = /^\s*(?:[-*]|(\d+)\.)\s+(.*)$/.exec(line);
     if (item) {
       flushPara();
-      list = list || [];
+      const start = item[1] ? Number(item[1]) : null;
+      if (list && (list.start != null) !== (start != null)) flushList();
+      list = list || { start, items: [] };
       // "- [ ] task" reads fine as literal text; no checkbox handling.
-      list.push(item[1]);
+      list.items.push(item[2]);
+      i += 1;
+      continue;
+    }
+
+    // An indented line under a list item is the rest of that item.
+    if (list && /^\s{2,}\S/.test(line)) {
+      list.items.push(`${list.items.pop()} ${line.trim()}`);
       i += 1;
       continue;
     }

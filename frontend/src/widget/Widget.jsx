@@ -20,29 +20,41 @@ import {
   useTrackVolume,
   useVoiceAssistant,
 } from "@livekit/components-react";
+import { DisconnectReason, RoomEvent } from "livekit-client";
 import Orb from "../components/Orb.jsx";
 import Transcript from "../components/Transcript.jsx";
 import ChatInput from "../components/ChatInput.jsx";
 import LiveRegion from "../components/LiveRegion.jsx";
+import MicNotice from "../call/MicNotice.jsx";
 import CallLayout, { DisabledInputRow } from "../call/CallLayout.jsx";
 import {
   CallButton,
   Connecting,
   EndCallButton,
   MicToggle,
+  AGENT_LOADING_MS,
+  NO_AGENT_MS,
   STATE_ANNOUNCE,
   STATE_TEXT,
 } from "../call/CallControls.jsx";
 import { endSession, getAgentInfo, publicKey, startSession } from "./api.js";
 
 const ERROR_COPY = {
-  key_revoked: "This assistant is no longer available.",
+  key_revoked: "This assistant has been removed and is no longer available.",
   origin_not_allowed: "This assistant isn't enabled for this website.",
   quota_exceeded: "This assistant has reached its limit for now. Please try again later.",
-  agent_gone: "This assistant no longer exists.",
+  agent_gone: "This assistant has been removed and is no longer available.",
   agent_offline: "The assistant is offline right now.",
   network: "Couldn't connect. Check your connection and try again.",
 };
+// Trying again cannot help with these: the key or the site is the problem.
+// Everything else gets a Retry button.
+const FATAL = new Set(["key_revoked", "origin_not_allowed", "agent_gone"]);
+
+// How long the agent may be missing from a live room before the call counts
+// as dropped. The worker normally closes the room itself; this covers a
+// worker that died, where the room stays open with nobody in it.
+const AGENT_GONE_MS = 5000;
 
 const FRAMED = window.self !== window.top;
 
@@ -88,6 +100,52 @@ function OrbBridge({ onState, varEl, active }) {
   return active && audioTrack ? (
     <VolumeVar track={audioTrack} varEl={varEl} />
   ) : null;
+}
+
+/* Reports an agent that never answers (no worker running, or one that joins
+   and does not get ready), and one that was in the room and left while the
+   room stayed open, once it has been gone for AGENT_GONE_MS. Renders
+   nothing. */
+function AgentWatch({ onGone, onNever, ended }) {
+  const room = useRoomContext();
+  const { state, agent } = useVoiceAssistant();
+  const [answered, setAnswered] = useState(false);
+  const joined = !!agent;
+  const ready = ["listening", "thinking", "speaking"].includes(state);
+  const onNeverRef = useRef(onNever);
+  onNeverRef.current = onNever;
+  useEffect(() => {
+    if (ready) setAnswered(true);
+  }, [ready]);
+  useEffect(() => {
+    if (answered || ended) return;
+    const t = setTimeout(
+      () => onNeverRef.current(), joined ? AGENT_LOADING_MS : NO_AGENT_MS
+    );
+    return () => clearTimeout(t);
+  }, [answered, ended, joined]);
+  const onGoneRef = useRef(onGone);
+  onGoneRef.current = onGone;
+  useEffect(() => {
+    let timer = null;
+    const left = (p) => {
+      if (!p.isAgent) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        onGoneRef.current();
+        room.disconnect();
+      }, AGENT_GONE_MS);
+    };
+    const joined = (p) => p.isAgent && clearTimeout(timer);
+    room.on(RoomEvent.ParticipantDisconnected, left);
+    room.on(RoomEvent.ParticipantConnected, joined);
+    return () => {
+      clearTimeout(timer);
+      room.off(RoomEvent.ParticipantDisconnected, left);
+      room.off(RoomEvent.ParticipantConnected, joined);
+    };
+  }, [room]);
+  return null;
 }
 
 /* Inner live subtree for the FRAMED layout — everything that needs room
@@ -168,6 +226,7 @@ function FramedLive({ ended, mini, onEnd, onRestore, present }) {
           )}
           {/* One row: input grows, send stays glued to it, mic next,
               end-call at the far corner — max distance from send. */}
+          <MicNotice />
           <div className="input-row">
             <ChatInput onSent={echoTyped} onFail={() => setSendErr(true)} onAck={ackTyped} />
             <MicToggle big={false} />
@@ -194,6 +253,12 @@ export default function Widget() {
   const [agentState, setAgentState] = useState("idle");
   const heroRef = useRef(null);
   const mainRef = useRef(null);
+  const wantFocus = useRef(false); // the host opened the panel
+  useEffect(() => {
+    if (!wantFocus.current || !mainRef.current) return;
+    wantFocus.current = false;
+    mainRef.current.focus();
+  });
 
   const live = !!conv;
   // Both widget surfaces (framed and standalone share link) show the same
@@ -202,8 +267,14 @@ export default function Widget() {
   // these sessions; this is the second gate, in code).
   const present = { sources: showSources ? "collapsed" : "off", docChips: false };
 
-  useEffect(() => {
-    if (!publicKey) return;
+  function fail(e) {
+    const code = e.code || "network";
+    setErr(code);
+    notifyHost("widget:error", { code, fatal: FATAL.has(code) });
+  }
+
+  function loadAgent() {
+    setErr("");
     getAgentInfo()
       .then((r) => {
         setAgent(r.agent);
@@ -219,13 +290,18 @@ export default function Widget() {
         }
         notifyHost("widget:ready", { agentName: r.agent.name, theme: r.theme });
       })
-      .catch((e) => {
-        setErr(e.code || "network");
-        notifyHost("widget:error", { code: e.code, fatal: true });
-      });
+      .catch(fail);
+  }
+
+  useEffect(() => {
+    if (publicKey) loadAgent();
+    else fail({ code: "key_revoked" });
   }, []);
 
+  const closedRef = useRef(false); // the host page has the panel closed
+
   async function start() {
+    closedRef.current = false;
     setStarting(true);
     setErr("");
     setEnded(false);
@@ -233,14 +309,70 @@ export default function Widget() {
     setAgentState("idle");
     try {
       const s = await startSession();
+      if (closedRef.current) {
+        // Closed while this was on its way. Going on would open the
+        // microphone behind a panel nobody can see.
+        endSession(s.conversation_id).catch(() => {});
+        return;
+      }
       setConv(s);
       notifyHost("widget:conversationStarted", { sessionId: s.conversation_id });
     } catch (e) {
-      setErr(e.code || "network");
+      fail(e);
     } finally {
       setStarting(false);
     }
   }
+
+  // The one place a call becomes "ended", whoever ended it, so the host page
+  // hears about every ending exactly once. `reason`: user_ended (End button
+  // or the widget was closed), agent_ended (the assistant closed the call),
+  // connection_lost (the network or the assistant dropped).
+  const finishedRef = useRef(null);
+  function finish(reason) {
+    if (!conv || finishedRef.current === conv.conversation_id) return;
+    finishedRef.current = conv.conversation_id;
+    setEnded(true);
+    notifyHost("widget:conversationEnded", {
+      sessionId: conv.conversation_id,
+      reason,
+    });
+  }
+  // A room that never opened is a failed start, not a conversation that
+  // ended: show the connection error and its Try again button. The host still
+  // hears one ending, because conversationStarted has already gone out.
+  const connectedRef = useRef(null);
+  const onConnected = () => {
+    connectedRef.current = conv.conversation_id;
+  };
+  function connectFailed() {
+    if (!conv || finishedRef.current === conv.conversation_id) return;
+    finish("connection_lost");
+    endSession(conv.conversation_id).catch(() => {});
+    if (mini) notifyHost("widget:restore"); // the pill has no room for it
+    setEnded(false); // an ended pill closes the panel, and this message with it
+    setConv(null);
+    fail({ code: "network" });
+  }
+  const onError = (e) => {
+    // A blocked microphone lands here too, and that call carries on.
+    // "Cancelled" is our own disconnect, not a failure.
+    if (e?.name === "ConnectionError" && e.reasonName !== "Cancelled") connectFailed();
+  };
+  const onDisconnected = (why) => {
+    if (
+      connectedRef.current !== conv?.conversation_id &&
+      why !== DisconnectReason.CLIENT_INITIATED
+    ) {
+      connectFailed();
+      return;
+    }
+    finish(
+      why === DisconnectReason.ROOM_DELETED ? "agent_ended"
+      : why === DisconnectReason.CLIENT_INITIATED ? "user_ended"
+      : "connection_lost"
+    );
+  };
 
   const endRef = useRef(null);
   async function end() {
@@ -248,13 +380,12 @@ export default function Widget() {
     // UI into "Conversation ended" (seen live: ⌄ before any call showed an ended
     // screen with stray separators on reopen).
     if (!conv || ended) return;
-    setEnded(true);
+    finish("user_ended");
     try {
       await endSession(conv.conversation_id);
     } catch {
       /* room may already be gone */
     }
-    notifyHost("widget:conversationEnded", { sessionId: conv.conversation_id });
   }
   endRef.current = end;
 
@@ -271,10 +402,12 @@ export default function Widget() {
       if (!d || d.source !== "arya-host" || d.v !== 1) return;
       if (d.type === "host:view") {
         const mode = d.payload?.mode;
+        closedRef.current = mode === "closed";
         if (mode === "mini") setMini(true);
         else if (mode === "open") {
           setMini(false);
-          mainRef.current?.focus();
+          if (mainRef.current) mainRef.current.focus();
+          else wantFocus.current = true; // still loading
         } else if (mode === "closed") {
           setMini(false);
           // No invisible hot-mic: closing the widget ends a live call.
@@ -285,6 +418,17 @@ export default function Widget() {
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
   }, []);
+
+  // Escape closes the panel, but never a live call: that has its own button.
+  const inCall = live && !ended;
+  useEffect(() => {
+    if (!FRAMED || inCall) return;
+    const onKey = (e) => {
+      if (e.key === "Escape" && !e.defaultPrevented) notifyHost("widget:close");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inCall]);
 
   // A pill with a finished call in it is dead UI — retreat to the launcher.
   useEffect(() => {
@@ -297,8 +441,25 @@ export default function Widget() {
   if (err) {
     return (
       <div className="callframe">
-        <div className="pm-empty" style={{ margin: "auto" }} role="alert">
-          {ERROR_COPY[err] || ERROR_COPY.network}
+        <div className="wgt-error">
+          <p role="alert">{ERROR_COPY[err] || ERROR_COPY.network}</p>
+          <div className="wgt-error-row">
+            {!FATAL.has(err) && (
+              <button type="button" className="btn" onClick={agent ? start : loadAgent}>
+                Try again
+              </button>
+            )}
+            {/* The share link is a plain browser tab with nothing to close. */}
+            {FRAMED && (
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => notifyHost("widget:close")}
+              >
+                Close
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -321,7 +482,9 @@ export default function Widget() {
           <div className="embed-hero">
             <Orb state="idle" />
             <h1 className="heroname">{agent.name}</h1>
-            <div className="herostate">{starting ? "Connecting…" : ""}</div>
+            <div className="herostate" role="status">
+              {starting ? "Connecting…" : `Press to talk to ${agent.name}`}
+            </div>
             <CallButton
               busy={starting}
               onClick={start}
@@ -340,9 +503,16 @@ export default function Widget() {
           audio
           video={false}
           className="callroom"
-          onDisconnected={() => setEnded(true)}
+          onConnected={onConnected}
+          onDisconnected={onDisconnected}
+          onError={onError}
         >
           <RoomAudioRenderer />
+          <AgentWatch
+            onGone={() => finish("connection_lost")}
+            onNever={connectFailed}
+            ended={ended}
+          />
           <StandaloneLive
             agent={agent}
             ended={ended}
@@ -438,9 +608,16 @@ export default function Widget() {
               audio
               video={false}
               className="callroom"
-              onDisconnected={() => setEnded(true)}
+              onConnected={onConnected}
+              onDisconnected={onDisconnected}
+              onError={onError}
             >
               <RoomAudioRenderer />
+              <AgentWatch
+                onGone={() => finish("connection_lost")}
+                onNever={connectFailed}
+                ended={ended}
+              />
               <OrbBridge onState={setAgentState} varEl={heroRef} active={!ended} />
               <FramedLive
                 ended={ended}
@@ -530,6 +707,7 @@ function StandaloneLive({ agent, ended, starting, onEnd, onStart, present }) {
                   Message didn't send. Check the conversation is still connected.
                 </div>
               )}
+              <MicNotice />
               <div className="input-row">
                 <ChatInput onSent={echoTyped} onFail={() => setSendErr(true)} onAck={ackTyped} />
               </div>

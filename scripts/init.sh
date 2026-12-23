@@ -39,12 +39,20 @@ ARYA_VISITOR_SECRET="${ARYA_VISITOR_SECRET:-$(rand 32)}"
 # Shared by the api and arya-whatsapp: proves a session request comes from
 # the bridge and may name a WhatsApp customer.
 ARYA_BRIDGE_TOKEN="${ARYA_BRIDGE_TOKEN:-$(rand 24)}"
+# The admin login: the builder asks for it once per browser, scripts and
+# engines send it as X-Arya-Admin-Token. The api refuses to start without it.
+ARYA_ADMIN_TOKEN="${ARYA_ADMIN_TOKEN:-$(rand 24)}"
+# Encrypts the provider keys and connector tokens Arya stores
+# (backend/src/secretbox.py). Lose it and they must be entered again, so
+# back .env up with the rest.
+ARYA_SECRET_KEY="${ARYA_SECRET_KEY:-$(rand 32)}"
 
-# Appends one KEY=value line to a file when the key is absent. How secrets
-# added after a machine's first init reach an existing .env without
-# touching any value already there.
+# Appends one KEY=value line to a file when the key is absent or empty. How
+# secrets added after a machine's first init reach an existing .env without
+# touching any value already there. (An empty line may stay above it: the
+# last one wins, for the shell, compose and dotenv alike.)
 ensure_line() { # file key value
-  if ! grep -q "^$2=" "$1"; then
+  if ! grep -q "^$2=." "$1"; then
     # A hand-edited file may lack its final newline; appending straight
     # after it would glue the new key onto the last line.
     [ -n "$(tail -c1 "$1")" ] && echo >> "$1"
@@ -64,12 +72,17 @@ S3_ACCESS_KEY=$S3_ACCESS_KEY
 S3_SECRET_KEY=$S3_SECRET_KEY
 ARYA_VISITOR_SECRET=$ARYA_VISITOR_SECRET
 ARYA_BRIDGE_TOKEN=$ARYA_BRIDGE_TOKEN
+ARYA_ADMIN_TOKEN=$ARYA_ADMIN_TOKEN
+ARYA_SECRET_KEY=$ARYA_SECRET_KEY
 EOF
+  chmod 600 .env
   echo "wrote .env"
 else
   echo ".env exists — kept"
   ensure_line .env ARYA_VISITOR_SECRET "$ARYA_VISITOR_SECRET"
   ensure_line .env ARYA_BRIDGE_TOKEN "$ARYA_BRIDGE_TOKEN"
+  ensure_line .env ARYA_ADMIN_TOKEN "$ARYA_ADMIN_TOKEN"
+  ensure_line .env ARYA_SECRET_KEY "$ARYA_SECRET_KEY"
 fi
 
 if [ ! -f livekit.yaml ]; then
@@ -128,12 +141,22 @@ S3_ACCESS_KEY=$S3_ACCESS_KEY
 S3_SECRET_KEY=$S3_SECRET_KEY
 ARYA_VISITOR_SECRET=$ARYA_VISITOR_SECRET
 ARYA_BRIDGE_TOKEN=$ARYA_BRIDGE_TOKEN
+ARYA_ADMIN_TOKEN=$ARYA_ADMIN_TOKEN
+ARYA_SECRET_KEY=$ARYA_SECRET_KEY
 EOF
+  chmod 600 backend/.env.local
   echo "wrote backend/.env.local"
 else
   echo "backend/.env.local exists — kept"
   ensure_line backend/.env.local ARYA_VISITOR_SECRET "$ARYA_VISITOR_SECRET"
   ensure_line backend/.env.local ARYA_BRIDGE_TOKEN "$ARYA_BRIDGE_TOKEN"
+  ensure_line backend/.env.local ARYA_ADMIN_TOKEN "$ARYA_ADMIN_TOKEN"
+  ensure_line backend/.env.local ARYA_SECRET_KEY "$ARYA_SECRET_KEY"
 fi
 
+echo ""
+echo "Admin token (the builder asks for it once, in the browser):"
+echo "  $ARYA_ADMIN_TOKEN"
+echo "It stays in .env as ARYA_ADMIN_TOKEN. Anyone who has it controls the builder."
+echo ""
 echo "done — run: docker compose up -d --build"

@@ -20,6 +20,11 @@ body { margin: 0; background: var(--bg); }
 .embed-hero .bigorb { --orb-size: clamp(160px, 34vmin, 300px); }
 .embed-hero .herostate { min-height: 16px; }
 
+/* could not start: the reason, then the way out */
+.wgt-error { margin: auto; padding: 24px; max-width: 340px; text-align: center; }
+.wgt-error p { margin: 0 0 16px; color: var(--ink-soft); font-size: 15px; }
+.wgt-error-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
 /* soften the standalone hero -> split switch */
 @media (prefers-reduced-motion: no-preference) {
   .callframe .call-cols { animation: wgtfade 0.35s ease; }

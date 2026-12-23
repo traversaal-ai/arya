@@ -8,7 +8,7 @@ anything.
 ## Repo map
 
 ```
-docker-compose.yml     11 services (9 long-running + `ollama-init`/`speaches-init`,
+docker-compose.yml     12 services (10 long-running + `ollama-init`/`speaches-init`,
                        one-shot model pullers); `api` serves UI+API on :8000, `agent-worker`
                        runs the voice agent under network_mode: host.
                        WEIGHT: ollama 8 GB + speaches 3 GB of images serve
@@ -33,7 +33,9 @@ scripts/init.sh        generates every local secret ONCE: .env, livekit.yaml,
                        seaweedfs-s3.json, backend/.env.local. All four are
                        gitignored (the repo ships no working credentials) and
                        none are overwritten if present - values are read back
-                       out of .env so a partial state regenerates consistently.
+                       out of .env so a partial state regenerates consistently
+                       (a secret added in a later version is appended). It also
+                       prints ARYA_ADMIN_TOKEN, the builder login.
                        If one goes missing, docker creates a DIRECTORY at the
                        bind-mount path and that service dies with a config
                        error; re-run the script. livekit.yaml also owns the
@@ -61,7 +63,8 @@ backend/
                        detail" when none do - and stay useful with nothing
                        uploaded.
   data/                RUNTIME STATE, gitignored: active-agent.json, keys.json,
-                       agents/<id>.json (every created agent, listed on Home)
+                       agents/<id>.json (every created agent, listed on Home),
+                       agents/versions/<id>/<n>.json (its earlier versions)
   src/
     agent.py           the worker. One LiveKit job = one call. Reads
                        active-agent.json + keys.json FRESH per job - config
@@ -96,14 +99,55 @@ backend/
                        single memories can be edited or deleted, each checked
                        against that visitor's own listing first),
                        /embed/{pk} + arya-widget.js serve the widget with
-                       frame-ancestors from the allowlist, /agents/{id}/push
+                       frame-ancestors from the allowlist (an empty one
+                       means localhost pages only, never any site), /agents/{id}/push
                        exports an agent to an engine (import → publish →
-                       allowlist), /engines/* relay to SAVED engines with the
+                       allowlist; import keeps the upload limits and only
+                       replaces an existing agent with replace=1), /engines/* relay to SAVED engines with the
                        stored admin token so it never reaches the browser,
                        and /insights/summary aggregates calls, latency,
                        endings and eval scores. Revoked deployments read as
                        "not published" everywhere; unpublish and agent-delete
                        both cascade a revoke to every saved engine.
+    admin_auth.py      the admin lock. Every `/api` route on the `api` router
+                       needs ARYA_ADMIN_TOKEN and there is no open mode: the
+                       app will not start without it. Scripts and engines send
+                       X-Arya-Admin-Token; the browser trades the token at
+                       /api/admin/login for an HttpOnly cookie signed with it
+                       (7 days, rotating the token ends it), and a write that
+                       carries only the cookie must also be same-origin. New
+                       routes go on `api`; `open_rt` is for the few a stranger
+                       may call, and test_admin_gate.py lists them by name.
+                       No /docs pages; the schema is /api/openapi.json.
+    netguard.py        which addresses the server may connect to when a person
+                       typed the URL and the reply is shown back: public
+                       sites only for the website fetch, anything but cloud
+                       metadata for the model server check. Checked on the
+                       resolved address at every redirect; pass its transport
+                       to any new httpx client of that kind.
+    write_gate.py      a write tool runs only on its second identical call,
+                       after the agent spoke and the caller then answered.
+                       The answer is read from the agent's chat_ctx: typed
+                       and photo turns never reach session.history, so test
+                       through the worker's handlers, not session.run().
+                       Wraps every connector tool that is not clearly a read
+                       (connectors.needs_answer; readOnlyHint, stored by the
+                       probe as `read_only`, or a read verb in the name; and
+                       a router's execute tool, by slug) and
+                       the order desk's start_return. A new native tool that
+                       changes a real system must go through it too;
+                       tools.as_data() marks text from documents and the web.
+    redact.py          card, IBAN and account numbers cut to their last four,
+                       PINs and security codes removed, before anything a
+                       caller said is stored or passed to
+                       a side service (messages, rag_events, tool_events,
+                       channel payloads, Mem0, embeddings, web search, the
+                       judge); the live speech, model and voice providers
+                       still hear the call. Also email() and phone() for log
+                       lines, and quiet_logs() at every process start. A new
+                       log line never carries a name, address or number.
+    secretbox.py       encryption at rest for stored credentials
+                       (ARYA_SECRET_KEY); see "Provider keys" below.
     providers.py       provider dispatch → AgentSession. Cascaded only:
                        "openai" = openai STT → LLM → TTS (one key);
                        "groq"   = Groq Whisper STT + Groq GPT-OSS 120B LLM
@@ -213,7 +257,7 @@ backend/
                        (API side), OAuth code exchange + refresh, and
                        build_toolsets(cfg) for the worker: one LiveKit
                        MCPToolset per attached connection, connected under a
-                       4 s budget, dead ones dropped, duplicate tool names
+                       10 s budget (SETUP_BUDGET_S), dead ones dropped, duplicate tool names
                        filtered. Shared by api.py and agent.py; no FastAPI.
                        call_tool(conn, tool, args) runs ONE tool on an open
                        connector from worker code, outside the model's turn,
@@ -237,7 +281,7 @@ backend/
                        rendered day dicts, lay_out() for flat connector plan
                        items. Pure functions; invents no place.
     itinerary_email.py the written itinerary emailed AS THE PAGE. Reads the
-                       stored artifact, strips the JS-filled Download button,
+                       stored artifact, strips the on-page Download button,
                        adds a real PDF link when PUBLIC_BASE_URL is set, and
                        sends it through whichever live connector declares
                        `email_via` in the catalog. The 8 KB body never passes
@@ -259,8 +303,15 @@ backend/
                        Built only when both halves are live, and it appends
                        its own instruction line because a catalog prompt
                        block cannot know whether it exists.
+    call_results.py    one signed message to the company's own system when a
+                       call ends; off by default
+    call_failure.py    what the caller hears when a model fails or a call
+                       cannot start, and how that call ends.
+    hold_line.py       "one moment" while a slow tool runs.
     config.py          templates, active config, keys, env endpoints,
                        validation, prompt generation (deterministic template).
+    versions.py        earlier versions of an agent; see "Versions" below.
+    version_routes.py  their routes, included in the `api` router.
     memory.py          hosted Mem0: recall at session start (2s timeout),
                        fire-and-forget add per user turn; list_for_user and
                        purge_user behind the Visitors screen.
@@ -268,20 +319,33 @@ backend/
                        tokens (mint/verify), user_id derivation, the bridge
                        token check, and the SQL that forgets one person
                        (messages, artifacts, tool_events, rag_events,
-                       conversations, channel rows). Pure, no FastAPI.
+                       conversations, channel rows), one deleted agent, or
+                       everything older than ARYA_RETENTION_DAYS. A new table
+                       with call data belongs in all three. No FastAPI.
     rag.py             extract (docling) → chunk → embed → Qdrant. Pure fns.
     website.py         fetch a business homepage (httpx, 8s cap) → plain text
                        (stdlib HTMLParser). Never raises; ok/error dicts.
     db.py              asyncpg pool + schema bootstrap (CREATE IF NOT EXISTS).
+    test_calls.py      scripted test calls: a JSON set (agents/test-calls/)
+                       played in text against one agent, pass or fail. Every
+                       tool is rebuilt with its definition and a body that
+                       only returns a made-up result. Repeats _run_call's
+                       setup order, so a change there belongs here too;
+                       test_scripted_calls.py compares them. Run through
+                       scripts/run_test_calls.py.
   tests/               pytest (uv run pytest from backend/): connectors
                        helpers, config.validate connector problems, and a
                        real MCP round trip against an in-process FastMCP
                        server. asyncio_mode=auto. The postgres-connector
                        tests (SQL guard, packing, plus a live round trip
                        through mcp_server proving Postgres itself refuses a
-                       write) use ARYA_TEST_DSN or DATABASE_URL and SKIP
-                       when no database answers - `docker compose up -d
-                       postgres` before judging a green run.
+                       write) use ARYA_TEST_DSN and the demo-shop tests use
+                       ARYA_TEST_SHOP_DSN. Both SKIP when unset, and nothing
+                       falls back to DATABASE_URL or ARYA_SHOP_DSN: tests
+                       write rows. conftest.py sets placeholder settings, so
+                       a clean copy runs with no .env.local.
+                       .github/workflows/tests.yml runs everything, with a
+                       database, plus the frontend tests and build.
 frontend/src/
   App.jsx              owns every screen + the cross-screen state (cfg,
                        publishFor, nav stack). Build flow: home → start →
@@ -292,7 +356,8 @@ frontend/src/
                        Owns PATHS, SCREEN_TITLES, NEEDS_CFG (screens that
                        cannot render without a config in flight) and the
                        sessionStorage persistence for cfg + publishFor.
-  api.js               fetch wrapper; ?api= overrides backend origin. Attaches
+  api.js               fetch wrapper, same-origin only (never make the backend
+                       address a URL parameter: it leaked the login). Attaches
                        err.status so callers can tell 404 from a dead backend.
   screens/ components/ Start is the scratch-vs-template chooser; IndustryPicker
                        + BusinessForm are the new-agent wizard; Options puts
@@ -311,7 +376,8 @@ frontend/src/
                        ConvDetail transcript (Visitors: who the agent
                        remembers, their memories and calls, Forget button).
                        Orb/Transcript/ChatInput/Menu/KbUpload/
-                       StepDots/InfoIcon/CopyField/ConfirmDialog/ErrorNote.
+                       StepDots/InfoIcon/CopyField/ConfirmDialog/ErrorNote/
+                       Spinner; ErrorBoundary around each screen and call.
   widget/              the embeddable build: its own entry, api.js (pk-only,
                        no admin routes - vite.config.widget's forbidAdminApi
                        guard fails the build if one creeps in; stores the
@@ -332,7 +398,7 @@ read by the worker at the start of every job. Shape (see any template):
                                             // memories + documents are scoped
                                             // to it. Template files keep their
                                             // template ids.
-  "template_id": "travel",                  // provenance (which template)
+  "template_id": "travel-concierge",        // provenance (which template)
   "name": "…", "description": "…", "icon": "🌍",
   "provider": "openai" | "groq" | "local" | "gemini",  // providers.py dispatches on this
   "stt":  { "model": "gpt-4o-mini-transcribe",      // openai path; curated list in
@@ -340,13 +406,17 @@ read by the worker at the start of every job. Shape (see any template):
             "realtime": true },                     // openai only: streaming STT over the realtime
                                                     // transcription websocket (default on; env
                                                     // OPENAI_STT_REALTIME=0 is the global kill switch)
-  "llm":  { "model": "gpt-4o-mini", "temperature": 0.4,     // temperature/reasoning_effort
+  "llm":  { "model": "gpt-5.6-luna", "temperature": 0.4,     // temperature/reasoning_effort
             "max_response_tokens": 150 },                   // sent per-model (openai_models catalog).
                                                             // max_response_tokens: output cap, a runaway
-                                                            // guard on every provider (default 150, 0=off;
+                                                            // guard on every provider (default 1000, 0=off;
                                                             // floored to 400/500 on reasoning models -
                                                             // brevity itself comes from prompt_blocks.
                                                             // voice_rules' 25-word budget)
+                                                            // optional "backup": { "provider": "gemini",
+                                                            //   "model": "…", "after_s": 8 } answers when
+                                                            // the main model fails or is silent that long;
+                                                            // another provider, model/after_s optional
   "tts":  { "model": "gpt-4o-mini-tts", "voice": "alloy" }, // openai path; voice options
                                                             // depend on the TTS model
   "local": {                                     // local path - see providers.py
@@ -355,7 +425,7 @@ read by the worker at the start of every job. Shape (see any template):
     "vllm": { "stt_url": "", "stt_model": "",    // vLLM: all three overridable;
               "llm_url": "", "llm_model": "",    // llm has NO bundled fallback -
               "tts_url": "", "tts_model": "" },  // blank stt/tts url = bundled Speaches
-    "stt_model": "Systran/faster-whisper-small", // bundled Speaches STT model
+    "stt_model": "Systran/faster-whisper-base",  // bundled Speaches STT model
     "voice": "af_heart"                          // bundled Speaches/Kokoro voice
   },
   "gemini": {                                    // gemini path - its OWN group, not
@@ -391,13 +461,21 @@ read by the worker at the start of every job. Shape (see any template):
                                             // "agent" until visitors are
                                             // identified across agents
               "max_writes_per_call": 20 },
-  "rag": { "enabled": false, "embedding_profile": "nomic" | "openai",
-           "top_k": 5, "query_context_turns": 1, "min_score": null,
+  "rag": { "enabled": false,
+           "embedding_profile": "openai" | "nomic",  // templates ship "openai", which needs
+                                             // no local service; missing = "nomic"
+           "top_k": 5, "query_context_turns": 1,
+           "min_score": null,                // null = the embedding profile's own cut-off
+                                             // (catalog); 0 = keep everything
+           "chunk_size": 1800, "chunk_overlap": 200,  // optional; overlap must be smaller
            "timeout_s": 2.0, "ocr": "auto" },
   "business": { "business_name": "…", "industry": "…", "agent_purpose": "…",
                 "website": "…", "website_context": "…" },  // wizard answers; website_context
                                                            // = fetched homepage text, folded
                                                            // into the generated prompt
+  "call_results": { "enabled": false, "url": "https://…",    // one signed POST when a call
+                    "transcript": false },                  // ends (call_results.py); secret in
+                                                            // keys.json: call_results_secret
   "greeting": "…",   // first message, spoken word-for-word via session.say();
                      // generated from `business`, editable on Options;
                      // empty -> the LLM improvises a greeting
@@ -408,16 +486,21 @@ read by the worker at the start of every job. Shape (see any template):
 Provider keys are **never** in this file - they live in `backend/data/keys.json`
 (`{"openai": "sk-…", "groq": "gsk_…", "gemini": "…", "serpapi": "…",
 "ares": "…", "tavily": "…", "mem0": "…"}`), written by `POST /api/setup/keys`
-(the UI shows them server-masked, `first5…last5`), with env-var fallbacks
+(the UI shows them server-masked, last 4 characters only), with env-var fallbacks
 (`OPENAI_API_KEY`, `GROQ_API_KEY`, `GOOGLE_API_KEY`, `SERPAPI_API_KEY`,
 `MEM0_API_KEY`). The `gemini` slot is the Gemini provider's single key,
 covering its STT, LLM and TTS.
 The same file holds `google_oauth_client_id` / `google_oauth_client_secret`
 (the OAuth app the Google Calendar connector signs in with; env fallbacks
 `GOOGLE_OAUTH_CLIENT_ID/SECRET`). Connector credentials themselves (tokens,
-sign-in grants) live in the Postgres `connections` table, plaintext JSONB
-for now (same posture as keys.json; an encrypted column is the planned
-follow-up), and `GET /api/agents/{id}/export` strips `connectors` from the
+sign-in grants) live in the Postgres `connections` table. All of it
+(keys.json, engines.json, `connections.secret`, `channels.secret`) is
+encrypted with `ARYA_SECRET_KEY` by `secretbox.py`: read and write those only
+through that module, and never filter on `secret` in SQL. A list or a call
+reads the column with `column_or_none`, so one unreadable row shows as signed
+out instead of failing the request; whoever saves then leaves the column alone
+unless new credentials came in. Older plaintext
+values still open and are sealed at api startup. `GET /api/agents/{id}/export` strips `connectors` from the
 zip. Keep it that way: configs are shareable, keys are not.
 
 ## How to extend
@@ -447,12 +530,28 @@ metadata) and is announced to embedding host pages as an `arya:itinerary`
 DOM event (payload: id, url, title, stage, data) with a re-fetch endpoint
 at GET /api/public/v1/itinerary/{id}; a properly paginated PDF of any
 artifact is served at GET /api/artifacts/{id}/pdf (WeasyPrint, same HTML
-and print CSS as the page). There is
+and print CSS as the page). Itinerary links are public but stop working
+`ARYA_ITINERARY_LINK_DAYS` (180) after the last change, and the page is served
+under a policy that allows no script and nothing from another host. There is
 deliberately NO end_call tool: the model cannot end a session on any
-verbal cue. Calls end only via the UI's End-call button or the worker's
+verbal cue. A call ends via the UI's End-call button, the worker's
 inactivity watchdog (`session.inactivity_timeout_s` in the config, default
-180 s - warning 30 s before the cutoff, then a sign-off and room delete);
-the frontend just reacts to the disconnect.
+180 s - warning 30 s before the cutoff, then a sign-off and room delete),
+the deployment's `max_session_seconds` (checked first, so a caller who keeps
+talking is held to it too), or a model that keeps failing; the frontend just
+reacts to the disconnect.
+
+**When something fails, the caller is told** - `call_failure.py`. `CallGuard`
+(attached before `session.start`) speaks `prompt_blocks.failure_retry` on the
+first failed turn and `failure_ended` on the second in a row, then deletes
+the room; when the voice is what failed, the line goes to the screen on
+`lk.transcription`. `refuse()` does the same for a call that cannot start:
+no active agent, an agent file that will not load, a missing key
+(`config.start_problems`) or a crash in setup. The owner sees the reason, a
+visitor sees `start_failed`. A call never falls back to a template:
+`config.active_agent()` is for calls, `load_active()` is for screens. All of
+these end as `ended_reason: "error"`. `hold_line.py` says `hold_line` when a
+tool has kept the caller in silence for 4 s, and `hold_line_again` 12 s later.
 
 **Add a connector (MCP)** - three layers, do not mix them up. (1) The
 `connectors` catalog (catalog.py SEEDS, `PUT /api/catalogs/connectors`) is
@@ -460,8 +559,9 @@ the registry of TYPES: id, label, `auth` (none | bearer | api_key | oauth),
 `url_source` ("user" = typed in the Add dialog, "sidecar" = arya-mcp plus
 this entry's `path`, "fixed" = the entry's own
 `url`, e.g. Google's hosted Calendar MCP server), `transport`,
-`write_tools` (unchecked by default, "writes" badge, confirm-guarded
-against duplicate calls), a `prompt_block` appended to the system prompt
+`write_tools` (unchecked by default, "writes" badge, held
+until the caller answers, see write_gate.py; for a sidecar this list must be
+complete, because everything outside it runs without asking), a `prompt_block` appended to the system prompt
 for every LIVE connector on a call ({name}, {purpose}, {account}), and
 `docs_hint`. A hosted vendor server with bearer auth is a catalog entry
 and nothing else. (2) The `connections` table is the user's INSTANCES,
@@ -477,7 +577,8 @@ attachment is `cfg["connectors"]` (shape above), edited on Options
 in agent.py runs BEFORE `Assistant(...)` so `has_tools` is true only when a
 connector delivered tools (gotcha 4) and duplicate tool names are filtered
 (a collision raises in `Agent.__init__`). Public (embed) sessions only get
-`public_tools`. Each MCP tool call lands in `tool_events`. An OAuth type
+`public_tools`, and never the free SQL tools of the Postgres connector
+(`connectors.NEVER_PUBLIC`). Each MCP tool call lands in `tool_events`. An OAuth type
 needs its app credentials in keys.json (see the catalog entry's
 `oauth.keys`); to add a second OAuth provider generalize on
 `oauth_provider`, the callback is already provider-agnostic. Web search is
@@ -534,8 +635,8 @@ to model one as the other. Three pieces. (1) A `channels` row hanging off
 a `deployments` row: the deployment owns the pk_ key, the caps and the
 public/visitor gating, so a channel session inherits all of it for free
 and `is_public_session` stays true by construction. Per-channel behaviour
-goes in `config` JSONB, credentials in `secret` JSONB (plaintext, same
-posture as connections). (2) A bridge process that owns the provider's
+goes in `config` JSONB, credentials in `secret` JSONB (encrypted by
+`secretbox.py`, like connections). (2) A bridge process that owns the provider's
 webhook and joins rooms as a data-only participant; it must run with
 network_mode: host (gotcha 1) and it starts sessions through
 `POST /api/public/v1/sessions` with `channel` set, never through a private
@@ -586,7 +687,7 @@ GOOGLE_API_KEY as the LLM and TTS (and streams, with interim results). The
 you ever touch that branch, do not "simplify" it to `google.STT`: the call
 would then demand service-account credentials Arya never collects, and
 keys.json has nowhere to put them (it stores one-line secrets, and
-mask_secret renders `first5…last5`).
+mask_secret renders `…last4`).
 
 **Swap the local models** - the config's `local` group, split by
 `local.backend`:
@@ -663,6 +764,23 @@ per-model flags exist for a reason, set them deliberately:
   in the new list, so don't assume every voice works with every TTS model.
 `config.validate()` deliberately does not reject unknown model ids -
 curation is a UI affordance, not a backend restriction.
+
+Models OpenAI has given an end date live in `catalog.OPENAI_RETIRES`. A
+language model listed there keeps working until its day and is then swapped
+for its replacement at call time (`catalog.openai_model`), also for saved
+agents and stored catalog rows that still name it. Speech models have no
+drop-in replacement, so after their day `config.validate()` reports them as
+a problem: the three OpenAI voices end on 6 Jan 2027 and the three
+`*-transcribe`/Whisper models on 26 Feb 2027.
+
+**Tune how long a caller waits, and when they may cut in** - both are in
+`providers.py`. Local stages give up after 20, 30 and 20 seconds
+(`LOCAL_STT/LLM/TTS_TIMEOUT_S`, passed through compose; 5, 10 and 5 suit a
+GPU); hosted ones after two attempts of 10 s. Interruption follows the
+speech to text (`_interruption`): two words where it streams, half a second
+of sound where it is batch (Groq, local, OpenAI with `realtime: false`),
+because batch has no words until the caller has finished. A lone word over a
+busy agent is dropped on both, by the SDK or by `Assistant.stt_node`.
 
 **Change RAG behavior** - retrieval knobs are all in the config's `rag`
 group; excerpts are injected per turn in `Assistant.on_user_turn_completed`
@@ -750,13 +868,30 @@ switch-back.
 
 **Scoping model (memory + documents)** - both are keyed to the agent's
 unique `id`. Documents: uploads carry `agent_id` (Postgres column + Qdrant
-chunk payload); retrieval filters `agent_id == <active> OR untagged` - an
-untagged doc (uploaded with no agent_id, e.g. via curl) is a **shared** doc
-visible to every agent. Memories: mem0 `agent_id` entity when
+chunk payload); retrieval filters `agent_id == <active> OR "*"`. A doc is
+shared with every agent only when uploaded with `agent_id=*` (API only, no
+UI for it); one uploaded with no agent_id is used by no agent. Until
+December 2026 untagged meant shared, so an install that relied on it has to
+upload those files again with `*`. Memories: mem0 `agent_id` entity when
 `memory.scope == "agent"` (the default; every template ships it). `"user"`
 shares memories across agents, but only for the same visitor id, and a
 widget or WhatsApp visitor gets a different id per agent, so it only takes
 effect once identity spans agents (e.g. a site login). There is no UI for it.
+
+**Versions** - `config.save_agent()` calls `versions.keep()` before and after
+it writes, so every save that changes an agent (Preview, import, a connector
+detached everywhere) leaves a version, and one saved before this existed or
+edited by hand has its old config kept too. Save agents only through that
+function. The latest 50 are kept, numbers are never reused, and deleting the
+agent deletes them. A version holds connector attachments (ids and tool names)
+but no key, token or URL login: `without_private()` drops them, and going back
+takes the ones in use now. Routes: `GET /api/agents/{id}/versions` (what
+differs, no config), `GET` and `PATCH .../{n}` (read, set the note),
+`POST .../{n}/restore`, which saves through `api._save_config` like any edit
+and never changes which agent is active. A new config setting needs a name in
+`versions.LABELS`. An export carries no versions; an engine keeps its own.
+Limit: a call reads the saved agent when it starts, so a save or a restore
+reaches the next call. There is no draft hidden from live calls.
 
 **Change the generated prompt** - `config.generate_instructions()`. It's a
 deterministic template (no LLM call): wizard answers + fetched website text
@@ -796,7 +931,9 @@ grounding rules when RAG is on).
 7. **Never block the turn**: RAG has a hard 2s timeout; memory recall 2s;
    memory writes and transcript persistence are fire-and-forget with
    exceptions swallowed. Keep that property for anything you add to the
-   hot path.
+   hot path. A lookup that finds nothing or fails adds a note to the
+   caller's message (`rag_none_found_*`), so the model says it does not know
+   instead of guessing; `_without_excerpts` cuts it off again.
 8. **E2EE off** in any external LiveKit client (meet.livekit.io): with it
    on, the agent hears ciphertext and everything fails silently.
 9. **A channel bridge must wait for `arya.ready`.** The agent registers its
@@ -843,15 +980,20 @@ grounding rules when RAG is on).
 
 ## Verifying changes
 
-- API smoke: `curl localhost:8000/api/health`, `/api/agents/templates`,
-  `POST /api/conversations` returns `{token, ws_url, room}`.
+- API smoke: `curl localhost:8000/api/health`; then with
+  `-H "X-Arya-Admin-Token: $ARYA_ADMIN_TOKEN"` (from `.env`),
+  `/api/agents/templates`, and `POST /api/conversations` returns
+  `{token, ws_url, room}`.
 - Worker: `docker compose logs -f agent-worker` - look for
   `agent '<name>' provider=…` per call, then turn metrics lines.
 - Frontend build: `cd frontend && npm run build` (docker build does this too).
-- Full flow: README's 5 steps, then per template: travel → ask something
+- Full flow: README's 6 steps, then per template: travel → ask something
   current (search tool should fire, visible in worker logs); booking → book
   a table (check_availability + create_booking round-trip); any agent with
   RAG on → upload a doc, wait for `ready`, ask about its contents.
+- What the agent says and which tools it uses, before a release:
+  `scripts/run_test_calls.py --agent <id> --set <file>`, see
+  `docs/TEST-CALLS.md`. Text only: no hearing, voice or phone line.
 - Metrics land in `backend/metrics/*.jsonl` (per-session) and
   `backend/metrics/rag.jsonl` (retrieval quality).
 - Cal.com: `uv run pytest tests/test_calcom.py` runs the whole booking flow

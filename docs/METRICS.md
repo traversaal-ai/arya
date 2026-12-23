@@ -1,6 +1,6 @@
 # Metrics and evals reference
 
-Every call Arya runs is measured automatically. Nothing needs to be switched on for the timing and behavior numbers; only the AI-judged quality checks are opt-in (Options, "Evaluate my agent's answers"). This page lists every number the product records, what it means, how it is measured, and where to read it.
+Every call Arya runs is measured automatically. Nothing needs to be switched on for the timing and behavior numbers; only the AI-judged quality checks are opt-in (Edit agent, Advanced settings, "Evaluate my agent's answers"). This page lists every number the product records, what it means, how it is measured, and where to read it.
 
 Two ideas to keep in mind while reading:
 
@@ -11,7 +11,7 @@ Two ideas to keep in mind while reading:
 
 | Place | What it holds |
 |---|---|
-| Insights screen | Aggregates per agent and date range: p50 and p95 per stage, behavior cards, quality scores, the per-call table |
+| Dashboard screen (called Insights in the rest of this page and in the code) | Aggregates per agent and date range: p50 and p95 per stage, behavior cards, quality scores, the per-call table |
 | Transcript view | Per answer: the latency badge with its stage breakdown, tools that ran, judge marks, cut-off and spoken-format flags |
 | `messages.metrics` (Postgres) | The per-turn report the SDK attaches to each message; drives the transcript and most dashboard cards |
 | `turn_metrics` (Postgres) | One row per pipeline stage per turn plus one per tool call; survives rebuilds, grouped per stage and per model for benchmarks |
@@ -54,8 +54,8 @@ How to read the stage bar: the four segments are drawn in proportion to their p5
 |---|---|---|---|
 | Calls, average length, turns per call | Volume and shape of traffic in the window | `conversations` and `messages` | Insights cards |
 | Interrupted | Share of voice calls (only those recorded after the flag was introduced; older calls are left out, not counted as zero) where the caller cut the agent off mid-reply, and the total count. Some is normal; a high share means replies run too long; near zero next to many "ended after silence" calls means callers never get a word in | `interrupted` flag the SDK sets on the agent's message | Insights "Interrupted" card; "cut off" mark under the reply; count in the transcript stats line |
-| How calls end | Caller ended, ended after silence (3-minute inactivity watchdog), hit the time limit, connection lost, unknown | `ended_reason` stamped by the API, the worker's watchdog, and the LiveKit disconnect reason | Insights "How calls end"; transcript header |
-| Turned away | Visitors refused by the simultaneous-calls cap, the daily cap, or the rate limiter | `session_refusals`, aggregated per minute | Insights "Turned away"; "Refused today" on Share and embed |
+| How calls end | Caller ended, ended after silence (inactivity watchdog, 3 minutes unless changed in Edit agent), hit the time limit, connection lost, ended by an error (a model kept failing, or the call could not be set up), unknown | `ended_reason` stamped by the API, the worker's watchdog, and the LiveKit disconnect reason | Insights "How calls end"; transcript header |
+| Turned away | Visitors refused by the simultaneous-calls cap, the daily cap, or the rate limiter | `session_refusals`, aggregated per minute | Insights "Turned away"; "Refused today" on Deploy agent |
 | Text sessions | Typed chats in the window, excluded from every speed number | No answer carries voice timings | Insights, under Response speed; transcript stats line |
 
 ## 5. Knowledge base
@@ -89,7 +89,7 @@ Judged after the call ends, in the background, by a cloud model (OpenAI, Groq or
 
 **Per-answer judging** uses one combined LLM call per substantive answer (greeting and "thanks, bye" turns are skipped) with the last few exchanges as context. An answer that received document context carries the excerpts the agent was given into that same call (up to 1,200 characters per excerpt, 6,000 in all), and the judge returns three more verdicts: faithfulness, context relevance and whether the answer drew on the excerpts. No extra call, no extra wait. Each judged reply shows its marks under the bubble, reasoning on hover: accuracy and relevancy on every judged reply, faithful, context and documents used on the replies that had excerpts.
 
-**Backup judge.** Any check the primary judge model fails on (rate limit, model access, a flaky verdict) is retried on a second model of the same provider; the transcript notes which checks used it. Defaults: OpenAI `gpt-4.1-mini` then `gpt-4o-mini`; Groq `openai/gpt-oss-120b` then `openai/gpt-oss-20b`; Gemini `gemini-3.5-flash-lite` then `gemini-3.5-flash`. Overridable with `EVALS_JUDGE_MODEL_*` and `EVALS_JUDGE_FALLBACK_*` environment variables on the worker.
+**Backup judge.** Any check the primary judge model fails on (rate limit, model access, a flaky verdict) is retried on a second model of the same provider; the transcript notes which checks used it. Defaults: OpenAI `gpt-5.6-luna` then `gpt-5.6-terra`, both with reasoning off; Groq `openai/gpt-oss-120b` then `openai/gpt-oss-20b`; Gemini `gemini-3.5-flash-lite` then `gemini-3.5-flash`. Overridable with `EVALS_JUDGE_MODEL_*` and `EVALS_JUDGE_FALLBACK_*` environment variables on the worker.
 
 ## 7. Not measured yet
 
@@ -99,10 +99,10 @@ Judged after the call ends, in the background, by a cloud model (OpenAI, Groq or
 
 ## 8. Benchmarking a configuration
 
-Nothing to run. Make the calls, then read Insights.
+Nothing to run. Make the calls, then open the Dashboard.
 
 1. **One agent per configuration.** Duplicate the agent (same prompt, same documents) and change only the models. The Agent filter on Insights then isolates each configuration.
-2. **Keep the judge constant.** Set "Judge runs on" to the same cloud provider for every configuration, so quality scores compare pipelines, not judges.
+2. **Keep the judge constant.** Set Provider under Evaluation to the same cloud provider for every configuration, so quality scores compare pipelines, not judges.
 3. **Same spoken script, several times.** Eight to ten questions that hit the documents (fees, hours, an account number, a dress code) plus one off-topic question, spoken in the same order, five calls per configuration, back to back in the same hour. Include the first call after a restart so the cold-start number is real. Spoken, not typed.
 4. **Keep context comparable.** Same documents, same prompt, similar call length. Small local models slow down with context size; a longer call is a different benchmark.
 5. **If a stage runs remotely** (vLLM on a GPU box through a tunnel), remember the tunnel's round trip is inside that stage's number, and note the GPU type per run.
@@ -111,7 +111,8 @@ Nothing to run. Make the calls, then read Insights.
 The dashboard JSON for one agent:
 
 ```bash
-curl -s "localhost:8000/api/insights/summary?agent_id=AGENT_ID&days=1" | python3 -m json.tool
+curl -s -H "X-Arya-Admin-Token: $ARYA_ADMIN_TOKEN" \
+  "localhost:8000/api/insights/summary?agent_id=AGENT_ID&days=1" | python3 -m json.tool
 ```
 
 Every configuration side by side, per stage and model, from the database:
@@ -126,7 +127,7 @@ Column meanings: `EOUMetrics` is Waiting, `STTMetrics` is STT duration, `LLMMetr
 
 Everything above is also drawn over time and per call. Nothing here is a new measurement except the three marked **new collection**; the rest reads the same stored data.
 
-### 9.1 The dashboard tabs (Insights screen)
+### 9.1 The dashboard tabs
 
 The dashboard is split into tabs, each a few cards and charts. Overview is what opens first: four numbers and three charts. The tab rides in the URL (`#/insights?tab=kb`), so a link opens on the right one. Quality, Knowledge base and Tools appear only when the window has data for them. Every chart follows the date range and the Granularity control (hourly up to two days, daily beyond, or set it by hand to hourly, daily or weekly, Monday to Sunday). Lines carry no standing dots; hovering (or the arrow keys) shows the bucket's values in a tooltip with a dot per series, highest value first. A bucket with no calls is drawn at the baseline so the line stays continuous, and on hover its dot is hollow and the tooltip says "no data" (or one line, "No data for this day", when no series has a reading), so a real 0% and a day nothing was measured never look the same. Every chart has a chart-type switch: line, bars (stacked when the series are parts of a whole such as endings or errors, side by side when they are independent measures such as a pass rate per check, where a missing bucket is simply no bar), totals (one ranked bar per series over the range, counts only) and table. Counts and durations also take a Linear | Log axis switch in the line and side-by-side views: the log axis keeps a quiet week readable next to one spike, with decade ticks, zero and "no data" on the baseline. Percentages and stacks stay linear (a stack stops adding up on a log axis). Count charts carry a headline total for the range. The call list is its own tab, Conversations, last in the strip, with one line above it saying how many calls it holds. Click a bucket with data on any chart to open that tab narrowed to the calls in the bucket (and to one kind of call where the chart is about one, such as cut-off replies or scored calls); the chip above the list clears the filter, and the filter stays while you move between tabs until the range or source changes. The expand control at the right of a panel title opens the same chart over the page, wider and taller, with the same switch and tooltip. Each chart has a CSV download.
 
@@ -147,7 +148,7 @@ The dashboard is split into tabs, each a few cards and charts. Overview is what 
 
 **Document references** counts every lookup that injected a document, whether or not the answer then used it, so it reads against the Documents cited list: a document retrieved often and cited rarely is being pulled in for questions it does not answer.
 
-**Error rate** is one number for "something is wrong": failed tool calls, knowledge-base errors and timeouts, failed evaluation runs, and calls that ended as connection lost, divided by answers plus lookups plus tool calls in the same bucket. A bucket with nothing in it has no rate (a gap), not 0%.
+**Error rate** is one number for "something is wrong": failed tool calls, knowledge-base errors and timeouts, failed evaluation runs, calls that ended as connection lost, and pipeline errors (speech-to-text, model or voice requests that failed), divided by answers plus lookups plus tool calls plus those failed requests in the same bucket. A bucket with nothing in it has no rate (a gap), not 0%.
 
 **Non-engaged calls** are calls with fewer than two caller turns (a greeting and a hangup). They are counted on the Calls card but are not yet excluded from the averages.
 

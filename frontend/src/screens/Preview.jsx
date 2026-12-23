@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { deleteAgent, getModels, listConnections, putActive } from "../api.js";
-import StepDots from "../components/StepDots.jsx";
+import StepDots, { wizardStep } from "../components/StepDots.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
+import VersionsCard from "../components/VersionsCard.jsx";
 import { IndustryIcon } from "../components/AppIcons.jsx";
 import { renderVars } from "../promptVars.js";
 // Same lucide family as the identity icons — passed the existing `ic map`
@@ -57,6 +58,7 @@ const CONN_STATUS = {
 // (Agent → Brain → Abilities). All editing happens on Options.
 export default function Preview({
   cfg,
+  isNew = false, // reached through the wizard: show its last step
   onBack,
   onUpdate,
   onStart,
@@ -64,6 +66,7 @@ export default function Preview({
   onPublish,
 }) {
   const [problems, setProblems] = useState([]);
+  const [warnings, setWarnings] = useState([]); // a known day ahead; blocks nothing
   const [saving, setSaving] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -89,6 +92,7 @@ export default function Preview({
     return putActive({ config: cfg })
       .then((res) => {
         setProblems(res.problems || []);
+        setWarnings(res.warnings || []);
         onUpdate(res.config);
       })
       .catch((e) => setErr(`Couldn't save this agent: ${e.message}`))
@@ -108,12 +112,14 @@ export default function Preview({
       .catch(() => setModelDefaults({}));
   }, []);
 
+  // Going back to a version can attach a connector to an agent without one.
+  const hasConnectors = (cfg.connectors || []).length > 0;
   useEffect(() => {
-    if (!(cfg.connectors || []).length) return;
+    if (!hasConnectors) return;
     listConnections()
       .then(setConnections)
       .catch(() => setConnections([]));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hasConnectors]);
 
   async function test() {
     setBusy(true);
@@ -260,7 +266,7 @@ export default function Preview({
       <p className="sub">
         This is exactly what will run. Test it live, or go back to edit.
       </p>
-      {cfg.template_id === "custom" && <StepDots total={5} current={5} />}
+      {isNew && <StepDots {...wizardStep("Preview", cfg.template_id)} />}
 
       {/* The site's stacked, tinted cards: each node steps right and
           overlaps the one above, so the three read as one assembled agent. */}
@@ -274,29 +280,29 @@ export default function Preview({
             {cfg.name || "My Voice Agent"}
           </div>
           <div className="map-sub">
-            {greeting ? `“${greeting}”` : "Improvises a greeting from its prompt"}
+            {greeting ? `“${greeting}”` : "Greets callers in its own words"}
           </div>
         </div>
 
         <div className="map-node sage">
-          <div className="map-kicker">Brain</div>
+          <div className="map-kicker">AI models</div>
           <div className="map-title">
             <span className="map-ico"><Cpu className="ic map" aria-hidden="true" /></span>
             {cfg.provider === "local"
               ? `Open source · ${localBackendLabel}`
               : PROVIDER_LABEL[cfg.provider] || cfg.provider}
           </div>
-          <div className="map-sub">Ears: {stt}</div>
-          <div className="map-sub">Brain: {model}</div>
-          <div className="map-sub">Voice: {ttsModel} · {voice}</div>
+          <div className="map-sub">Listening: {stt}</div>
+          <div className="map-sub">Thinking: {model}</div>
+          <div className="map-sub">Speaking: {ttsModel} · {voice}</div>
         </div>
 
         <div className="map-node sky">
           <div className="map-kicker">Abilities</div>
           <div className={cfg.rag?.enabled ? "map-row on" : "map-row"}>
-            <span className="map-ico"><FileText className="ic map" aria-hidden="true" /></span> Documents (RAG)
+            <span className="map-ico"><FileText className="ic map" aria-hidden="true" /></span> Documents
             <span className="map-val">
-              {cfg.rag?.enabled ? `on · ${cfg.rag.embedding_profile}` : "off"}
+              {cfg.rag?.enabled ? "on" : "off"}
             </span>
           </div>
           <div className={t.web_search ? "map-row on" : "map-row"}>
@@ -345,7 +351,7 @@ export default function Preview({
                   <div className="map-row on">
                     <span className="map-ico"><Icon className="ic map" aria-hidden="true" /></span>{" "}
                     {entry?.label || `${k[0].toUpperCase()}${k.slice(1)} tools`}
-                    <span className="map-val">
+                    <span className={isSample ? "map-val warn" : "map-val"}>
                       {served ? `live · ${served.name}` : isSample ? "sample" : "on"}
                     </span>
                   </div>
@@ -356,7 +362,7 @@ export default function Preview({
                     </div>
                   ))}
                   {isSample && (
-                    <div className="map-tool">
+                    <div className="map-tool wrap">
                       <span className="map-tool-hint">
                         Demo data, not a real system.
                         {realiser ? ` Add ${realiser} to do this for real.` : ""}
@@ -364,7 +370,7 @@ export default function Preview({
                     </div>
                   )}
                   {served && (
-                    <div className="map-tool">
+                    <div className="map-tool wrap">
                       <span className="map-tool-hint">
                         Reads and writes {served.name}. WhatsApp users are known by their number.
                       </span>
@@ -437,10 +443,16 @@ export default function Preview({
             ))}
           </ul>
           <div style={{ marginTop: 6 }}>
-            Use <b>Edit agent</b> below to fix these.
+            Use <b>Edit agent</b> below to fix these. Test agent and
+            Publish & deploy are available once the list is empty.
           </div>
         </div>
       )}
+      {warnings.map((w) => (
+        <div className="note warn" style={{ marginTop: 16 }} role="alert" key={w}>
+          {w}
+        </div>
+      ))}
       {err && <ErrorNote message={err} onRetry={commit} busy={saving} />}
 
       {/* Saving on mount disables Test with no visible reason otherwise —
@@ -471,20 +483,41 @@ export default function Preview({
         >
           Publish & deploy
         </button>
-        <button className="btn" onClick={test} disabled={busy || saving}>
+        <button
+          className="btn"
+          onClick={test}
+          disabled={busy || saving || problems.length > 0}
+          title={
+            problems.length ? "Fix the problems above first" : undefined
+          }
+        >
           {busy ? "Starting…" : <><Play className="ic inline" aria-hidden="true" /> Test agent</>}
         </button>
-        {/* Inline with the row but pushed to the far end — the gap plus the
-            red fill separates it from the primary CTA; the confirm dialog
-            below is the guard against a stray tap. */}
+      </div>
+      {/* On its own row and quiet: beside Test agent, in solid red, it was
+          the loudest thing on the page and one slip away. */}
+      <div className="btn-row">
         <button
-          className="btn danger push-end"
+          type="button"
+          className="btn-link danger-link"
           onClick={() => setConfirmOpen(true)}
           disabled={busy || saving}
         >
           Delete agent
         </button>
       </div>
+
+      {!saving && !err && (
+        <VersionsCard
+          agentId={cfg.id}
+          disabled={busy}
+          onRestored={(res) => {
+            setProblems(res.problems || []);
+            setWarnings(res.warnings || []);
+            onUpdate(res.config);
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmOpen}

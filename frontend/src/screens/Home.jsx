@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { activateAgent, getAgents } from "../api.js";
 import { IndustryIcon, Mic, industryTint } from "../components/AppIcons.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
+import Spinner from "../components/Spinner.jsx";
 
-export default function Home({ onCreateNew, onOpenSaved }) {
+export default function Home({ onCreateNew, creating, onOpenSaved }) {
   // null means "not loaded yet", distinct from []. The old code started at
   // [] and swallowed fetch errors with `.catch(() => {})`, so a backend
   // outage rendered as the confident claim that you have no agents.
@@ -50,11 +51,11 @@ export default function Home({ onCreateNew, onOpenSaved }) {
   return (
     <div>
       <h1 className="h-serif hero">
-        Build a <em>voice agent</em> in minutes
+        Set up a voice agent that <em>answers your customers</em>
       </h1>
       <p className="sub">
-        Create a voice agent for your business and integrate it in your
-        website.
+        It talks with visitors on your website, answers from your own
+        documents, and keeps a transcript of every conversation.
       </p>
 
       {listErr && (
@@ -72,7 +73,7 @@ export default function Home({ onCreateNew, onOpenSaved }) {
         />
       )}
 
-      {agents === null && !listErr && <div className="spin" />}
+      {agents === null && !listErr && <Spinner />}
 
       {agents && agents.length > 0 && (
         <>
@@ -88,6 +89,9 @@ export default function Home({ onCreateNew, onOpenSaved }) {
                   <IndustryIcon value={a.industry} />
                 </div>
                 <div className="card-title">{a.name}</div>
+                {a.business_name && (
+                  <div className="card-biz">{a.business_name}</div>
+                )}
                 <div className="card-desc">{a.description}</div>
               </button>
             ))}
@@ -103,7 +107,7 @@ export default function Home({ onCreateNew, onOpenSaved }) {
             <h2 className="section-h">New agent</h2>
           )}
           <div className="cards">
-            <button className="card primary" onClick={onCreateNew}>
+            <button className="card primary" onClick={onCreateNew} aria-busy={creating}>
               <div className="card-band">
                 <div>
                   <div className="card-icon" aria-hidden="true"><Mic size={26} /></div>
@@ -114,7 +118,7 @@ export default function Home({ onCreateNew, onOpenSaved }) {
                 </div>
                 {/* Decorative: the whole band is the button. */}
                 <span className="btn on-lime card-cta" aria-hidden="true">
-                  Get started
+                  {creating ? "Opening…" : "Get started"}
                 </span>
               </div>
             </button>

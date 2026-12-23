@@ -14,12 +14,19 @@ Infrastructure endpoints (Postgres, Qdrant, Ollama, S3, LiveKit) come from
 environment variables with docker-compose-friendly defaults.
 """
 
+import datetime
 import json
+import logging
 import os
 import pathlib
 import re
 
+import call_results
 import catalog
+import secretbox
+import versions
+
+logger = logging.getLogger("config")
 
 BACKEND_DIR = pathlib.Path(__file__).parent.parent
 DATA_DIR = BACKEND_DIR / "data"
@@ -36,6 +43,7 @@ AGENTS_DIR = DATA_DIR / "agents"
 KEY_NAMES = (
     "openai", "groq", "gemini", "serpapi", "ares", "tavily", "mem0",
     "google_oauth_client_id", "google_oauth_client_secret",
+    "call_results_secret",  # signs what call_results.py sends
 )
 
 # Env fallbacks for technical users who prefer exporting keys over the UI;
@@ -50,6 +58,7 @@ KEY_ENV_VARS = {
     "mem0": "MEM0_API_KEY",
     "google_oauth_client_id": "GOOGLE_OAUTH_CLIENT_ID",
     "google_oauth_client_secret": "GOOGLE_OAUTH_CLIENT_SECRET",
+    "call_results_secret": "CALL_RESULTS_SECRET",
 }
 
 # Model lists, provider defaults, the search registry, and embedding
@@ -162,10 +171,7 @@ def s3_config() -> dict:
 # ─── keys ────────────────────────────────────────────────────────────────────
 
 def load_keys() -> dict:
-    try:
-        keys = json.loads(KEYS_PATH.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        keys = {}
+    keys = secretbox.read_file(KEYS_PATH, {})
     for name, env_var in KEY_ENV_VARS.items():
         if not keys.get(name) and os.environ.get(env_var):
             keys[name] = os.environ[env_var]
@@ -173,9 +179,9 @@ def load_keys() -> dict:
 
 
 def save_keys(patch: dict) -> dict:
-    """Merge non-empty values into keys.json; empty string deletes a key."""
-    DATA_DIR.mkdir(exist_ok=True)
-    keys = load_keys()
+    """Merge non-empty values into keys.json; empty string deletes a key.
+    Only what was saved here is written back, never an env fallback."""
+    keys = secretbox.read_file(KEYS_PATH, {})
     for name, value in patch.items():
         if name not in KEY_NAMES:
             continue
@@ -183,15 +189,8 @@ def save_keys(patch: dict) -> dict:
             keys[name] = value.strip()
         elif name in keys and value == "":
             del keys[name]
-    # Atomic write: a crash mid-write must never truncate keys.json (a
-    # corrupt file silently reads back as "no keys saved").
-    tmp = KEYS_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(keys, indent=2) + "\n")
-    # Owner-only: this file holds live provider keys in plaintext (the
-    # documented single-user tradeoff) — it should never be world-readable.
-    tmp.chmod(0o600)
-    tmp.replace(KEYS_PATH)
-    return keys
+    secretbox.write_file(KEYS_PATH, keys)
+    return load_keys()
 
 
 def key_status() -> dict:
@@ -201,8 +200,7 @@ def key_status() -> dict:
 
 
 def mask_secret(value: str) -> str:
-    """Redacted display form (first5…last5); short values degrade to a
-    two-character stub so nothing useful leaks.
+    """Redacted display form (…last4); a short value shows nothing at all.
 
     PRESENTATION ONLY — never a security boundary. Provider keys are
     genuinely secret (and this is all the UI ever sees of them), but a
@@ -213,7 +211,7 @@ def mask_secret(value: str) -> str:
     value = value or ""
     if not value:
         return ""
-    return f"{value[:5]}…{value[-5:]}" if len(value) > 12 else f"{value[:2]}…"
+    return f"…{value[-4:]}" if len(value) > 12 else "…"
 
 
 def masked_keys() -> dict:
@@ -272,8 +270,12 @@ def normalize_tools(cfg: dict) -> dict:
 
 
 def load_template(template_id: str) -> dict | None:
-    path = TEMPLATES_DIR / f"{template_id}.json"
-    if not path.is_file():
+    # Matched against what is really in the folder, never joined onto a
+    # path: "../../data/keys" once returned the stored provider keys.
+    path = next(
+        (p for p in TEMPLATES_DIR.glob("*.json") if p.stem == template_id), None
+    )
+    if path is None:
         return None
     cfg = normalize_tools(json.loads(path.read_text()))
     # Templates store only their role-specific preamble; the shared voice
@@ -288,12 +290,21 @@ def load_template(template_id: str) -> dict | None:
     return cfg
 
 
-def load_active() -> dict:
-    """The active agent, falling back to the first template on first run."""
+def active_agent() -> dict | None:
+    """The agent the owner activated, or None. A call uses this one: a
+    template nobody chose must never answer a real caller."""
     try:
         return normalize_tools(json.loads(ACTIVE_PATH.read_text()))
     except (FileNotFoundError, json.JSONDecodeError):
-        pass
+        return None
+
+
+def load_active() -> dict:
+    """The active agent, falling back to the first template on first run:
+    the screens need something to show before an agent exists."""
+    cfg = active_agent()
+    if cfg is not None:
+        return cfg
     for tpl in list_templates():
         cfg = load_template(tpl["id"])
         if cfg:
@@ -310,7 +321,7 @@ def save_active(cfg: dict) -> None:
 
 # ─── saved agents (one JSON per created agent, under data/agents/) ──────────
 
-_ID_RE = re.compile(r"^[\w][\w.-]*$")  # also blocks path traversal in ids
+_ID_RE = re.compile(r"^[\w][\w.-]*\Z")  # also blocks path traversal in ids
 
 
 def _agent_path(agent_id: str) -> pathlib.Path | None:
@@ -319,14 +330,26 @@ def _agent_path(agent_id: str) -> pathlib.Path | None:
     return AGENTS_DIR / f"{agent_id}.json"
 
 
+def saved_agent_path(agent_id: str) -> pathlib.Path | None:
+    """The file of an agent that exists, or None."""
+    path = _agent_path(agent_id)
+    return path if path is not None and path.is_file() else None
+
+
+def valid_agent_id(agent_id: str) -> bool:
+    return _agent_path(agent_id) is not None and len(agent_id) <= 100
+
+
 def save_agent(cfg: dict) -> None:
     path = _agent_path(cfg.get("id", ""))
     if path is None:
         return
     AGENTS_DIR.mkdir(parents=True, exist_ok=True)
+    versions.keep(path)  # an agent from before versions, or edited by hand
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     tmp.replace(path)
+    versions.keep(path)
 
 
 def list_saved_agents() -> list[dict]:
@@ -347,6 +370,11 @@ def list_saved_agents() -> list[dict]:
                 "description": cfg.get("description", ""),
                 "icon": cfg.get("icon", "🤖"),
                 "industry": (cfg.get("business") or {}).get("industry", ""),
+                # Shown beside the name, so two agents called the same thing
+                # can still be told apart in every list.
+                "business_name": (cfg.get("business") or {}).get(
+                    "business_name", ""
+                ),
                 "template_id": cfg.get("template_id"),
             }
         )
@@ -357,7 +385,11 @@ def load_saved_agent(agent_id: str) -> dict | None:
     path = _agent_path(agent_id)
     if path is None or not path.is_file():
         return None
-    return normalize_tools(json.loads(path.read_text()))
+    try:
+        return normalize_tools(json.loads(path.read_text()))
+    except json.JSONDecodeError as e:
+        logger.error(f"saved agent '{agent_id}' is not readable: {e}")
+        return None
 
 
 def delete_saved_agent(agent_id: str) -> bool:
@@ -365,6 +397,7 @@ def delete_saved_agent(agent_id: str) -> bool:
     if path is None or not path.is_file():
         return False
     path.unlink()
+    versions.delete_all(path)
     return True
 
 
@@ -400,6 +433,19 @@ def embedding_profile(cfg: dict, keys: dict) -> dict:
         "base_url": p.get("base_url") or embeddings_url() + "/v1",
         "api_key": keys.get(p["key_name"], "") if p.get("key_name") else "ollama",
     }
+
+
+def rag_min_score(cfg: dict) -> float | None:
+    """The agent's own rag.min_score, else the one its embedding model was
+    given in the catalog."""
+    own = (cfg.get("rag") or {}).get("min_score")
+    name = embedding_profile(cfg, {})["name"]
+    # Every template used to ship Nomic's 0.55, whatever model the agent
+    # went on to use. On OpenAI's scale that drops most good passages.
+    if own is not None and not (own == 0.55 and name != "nomic"):
+        return own
+    profiles = {p["id"]: p for p in catalog.get("embedding_profiles")}
+    return profiles[name].get("min_score")
 
 
 # How a channel answers: one way or the other, never both. The legacy
@@ -439,6 +485,7 @@ def vision_capable(cfg: dict) -> bool:
         model = (cfg.get("llm", {}) or {}).get("model") or catalog.get(
             "openai_defaults"
         )["llm_model"]
+        model = catalog.openai_model(model)
         for source in (catalog.get("openai_models"),
                        catalog.SEEDS["openai_models"]):
             entry = next(
@@ -466,6 +513,52 @@ def vision_capable(cfg: dict) -> bool:
 
 # ─── validation ──────────────────────────────────────────────────────────────
 
+# How long a call may stay silent before the agent ends it, in seconds. The
+# worker speaks its warning 30 seconds before the end, so anything shorter
+# than that has no room for one.
+SILENCE_MIN_S = 30
+SILENCE_MAX_S = 1800
+
+
+# How long the main language model may keep a caller waiting before the backup
+# answers, in seconds (llm.backup.after_s).
+BACKUP_MIN_S = 3
+BACKUP_MAX_S = 20
+BACKUP_AFTER_S = 8
+
+
+def backup_model(cfg: dict) -> dict | None:
+    """The agent's backup language model ({provider, model?, after_s?}), or
+    None when it has none. Off unless the owner picked one: with a hosted
+    backup, a failure on a local model sends that conversation's text out."""
+    backup = (cfg.get("llm") or {}).get("backup")
+    return backup if isinstance(backup, dict) and backup.get("provider") else None
+
+
+def backup_problem(cfg: dict, keys: dict) -> str | None:
+    """Why the backup model cannot be used, or None. Never a reason to
+    refuse a call: the worker runs without the backup instead."""
+    backup = backup_model(cfg)
+    if backup is None:
+        return None
+    provider = backup["provider"]
+    if provider not in catalog.SUPPORTED_PROVIDERS:
+        return f"The backup model provider '{provider}' isn't supported."
+    if provider == cfg.get("provider", "openai"):
+        return ("The backup model must use a different provider from the main"
+                " one, or both stop together.")
+    if provider != "local" and not keys.get(provider):
+        labels = {"openai": "OpenAI", "groq": "Groq", "gemini": "Google"}
+        return f"The backup model needs the {labels[provider]} API key."
+    after = backup.get("after_s", BACKUP_AFTER_S)
+    if not isinstance(after, (int, float)) or isinstance(after, bool) or (
+        not BACKUP_MIN_S <= after <= BACKUP_MAX_S
+    ):
+        return (f"The wait before the backup model answers must be between"
+                f" {BACKUP_MIN_S} and {BACKUP_MAX_S} seconds.")
+    return None
+
+
 def connector_type(type_id: str) -> dict | None:
     """The connectors registry entry for a type id, or None if unknown."""
     return next(
@@ -490,25 +583,25 @@ def _connector_problems(cfg: dict, keys: dict, connections: list[dict]) -> list[
         row = by_id.get(cid)
         if row is None:
             problems.append(
-                f"Connector '{cid}' was removed. Detach it in Options."
+                f"Connector '{cid}' was removed. Detach it in Edit agent."
             )
             continue
         entry = connector_type(row["type"]) or {}
         label = entry.get("label", row["type"])
         if row["status"] in ("needs_auth", "pending_auth"):
             problems.append(
-                f"{label} '{row['name']}' needs sign-in. Open Options and"
-                " click Sign in."
+                f"{label} '{row['name']}' needs sign-in. Open Edit agent"
+                " and click Sign in."
             )
         elif row["status"] == "error":
             problems.append(
                 f"Connector '{row['name']}' failed its last check. Open"
-                " Options and click Test."
+                " Edit agent and click Test."
             )
         if not att.get("allowed_tools"):
             problems.append(
                 f"Connector '{row['name']}' has no tools selected. Pick at"
-                " least one in Options."
+                " least one in Edit agent."
             )
         key_names = (entry.get("oauth") or {}).get("keys") or {}
         if entry.get("auth") == "oauth" and not (
@@ -517,17 +610,17 @@ def _connector_problems(cfg: dict, keys: dict, connections: list[dict]) -> list[
         ):
             problems.append(
                 f"{label} is attached but its OAuth client id and secret"
-                " are missing. Add them in Options."
+                " are missing. Add them in Edit agent."
             )
     return problems
 
 
-def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> list[str]:
-    """Human-readable problems that would stop this agent from running.
-
-    `connections` is an optional snapshot of the connections table (the API
-    passes it; the worker and tests pass nothing). None skips the connector
-    checks so this stays sync and DB-free."""
+def start_problems(cfg: dict, keys: dict, *, text_only: bool = False) -> list[str]:
+    """What makes a call impossible: without these there is no language
+    model, no hearing or no voice. The worker checks them before it builds
+    a session, the API before it opens a room. `text_only` is a messaging
+    channel, which neither listens nor speaks: a speech model that has been
+    switched off is no reason to stop answering messages."""
     problems = []
     provider = cfg.get("provider", "openai")
     if provider not in catalog.SUPPORTED_PROVIDERS:
@@ -536,11 +629,23 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
             f"Provider '{provider}' isn't supported — use '{supported}'."
         )
     elif provider == "openai" and not keys.get("openai"):
-        problems.append("OpenAI API key is missing — add it in Setup.")
+        problems.append("The OpenAI API key is missing. Add it in Edit agent.")
+    elif provider == "openai" and not text_only:
+        # Language models are switched to their replacement by themselves
+        # (catalog.openai_model); speech has none to switch to.
+        d = catalog.get("openai_defaults")
+        for stage, key, what in (("tts", "tts_model", "voice"),
+                                 ("stt", "stt_model", "speech to text")):
+            model = (cfg.get(stage) or {}).get("model") or d[key]
+            if catalog.openai_retired(model):
+                problems.append(
+                    f"OpenAI has switched off the {what} model '{model}'."
+                    " Pick another model or provider in Edit agent."
+                )
     elif provider == "groq" and not keys.get("groq"):
-        problems.append("Groq API key is missing — add it in Setup.")
+        problems.append("The Groq API key is missing. Add it in Edit agent.")
     elif provider == "gemini" and not keys.get("gemini"):
-        problems.append("Google API key is missing. Add it in Setup.")
+        problems.append("The Google API key is missing. Add it in Edit agent.")
     elif provider == "local":
         lcl = cfg.get("local", {}) or {}
         # Ollama always has a bundled fallback (http://localhost:11434); vLLM
@@ -550,8 +655,63 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
             lcl.get("vllm", {}).get("llm_url") or ""
         ).strip():
             problems.append(
-                "vLLM backend needs an LLM endpoint URL — add it in Options."
+                "The vLLM backend needs an LLM endpoint URL. Add it in Edit"
+                " agent."
             )
+    return problems
+
+
+def warnings(cfg: dict, today: datetime.date | None = None) -> list[str]:
+    """What will stop this agent on a known day, for the owner's screens.
+    Never a reason to refuse anything, and not for a visitor: a new kind of
+    problem goes in start_problems or validate."""
+    if cfg.get("provider", "openai") != "openai":
+        return []
+    d = catalog.get("openai_defaults")
+    out = []
+    for stage, key, what in (("tts", "tts_model", "voice"),
+                             ("stt", "stt_model", "speech to text")):
+        model = (cfg.get(stage) or {}).get("model") or d[key]
+        ends, replacement = catalog.OPENAI_RETIRES.get(model, (None, None))
+        if ends and not replacement and not catalog.openai_retired(model, today):
+            out.append(
+                f"OpenAI switches off the {what} model '{model}' on"
+                f" {ends.day} {ends:%B %Y}. From that day this agent cannot take"
+                " calls. Before then, choose Gemini or the local voices in Edit"
+                " agent, then test it."
+            )
+    return out
+
+
+def _chunking_problems(rag_cfg: dict) -> list[str]:
+    size = rag_cfg.get("chunk_size")
+    overlap = rag_cfg.get("chunk_overlap")
+    if size is None and overlap is None:
+        return []
+    import rag  # pulls in Qdrant and OpenAI, which most callers never need
+
+    size = rag.CHUNK_SIZE if size is None else size
+    overlap = rag.CHUNK_OVERLAP if overlap is None else overlap
+    ok = all(isinstance(v, int) and not isinstance(v, bool) for v in (size, overlap))
+    if ok and 0 <= overlap < size:
+        return []
+    return [
+        f"Document chunks of {size} characters cannot overlap by {overlap}:"
+        " rag.chunk_overlap must be 0 or more and smaller than rag.chunk_size."
+    ]
+
+
+def validate(cfg: dict, keys: dict, connections: list[dict] | None = None,
+             *, text_only: bool = False) -> list[str]:
+    """Human-readable problems that would stop this agent from running.
+
+    `connections` is an optional snapshot of the connections table (the API
+    passes it; the worker and tests pass nothing). None skips the connector
+    checks so this stays sync and DB-free."""
+    problems = start_problems(cfg, keys, text_only=text_only)
+    provider = cfg.get("provider", "openai")
+    problems += _chunking_problems(cfg.get("rag") or {})
+    problems += filter(None, (backup_problem(cfg, keys), call_results.problem(cfg, keys)))
     cap = cfg.get("llm", {}).get("max_response_tokens")
     if cap is not None:
         # 0 = cap off; otherwise below ~50 tokens even a compliant one-
@@ -562,6 +722,18 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
             problems.append(
                 "llm.max_response_tokens must be 0 (off) or 50-2000."
             )
+    # The silence timer ends a live call, so a zero or a typo here would hang
+    # up on people. Same limits as the field in Edit agent.
+    silence = (cfg.get("session") or {}).get("inactivity_timeout_s")
+    if silence is not None and (
+        not isinstance(silence, (int, float)) or isinstance(silence, bool)
+        or not SILENCE_MIN_S <= silence <= SILENCE_MAX_S
+    ):
+        problems.append(
+            "The silence limit must be between"
+            f" {SILENCE_MIN_S} and {SILENCE_MAX_S} seconds. Change it in Edit"
+            " agent."
+        )
     if cfg.get("tools", {}).get("web_search"):
         ok, why = search_ready(cfg, keys)
         if not ok:
@@ -577,7 +749,7 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
         and not keys.get("openai")
     ):
         problems.append(
-            "RAG uses OpenAI embeddings but the OpenAI key is missing."
+            "Documents use the OpenAI search index but the OpenAI key is missing."
         )
     # AI-judged evals need a cloud judge (reliable forced tool-calls; see
     # providers.build_judge_llm). judge_provider "agent" follows the
@@ -590,7 +762,7 @@ def validate(cfg: dict, keys: dict, connections: list[dict] | None = None) -> li
         if judge == "local":
             problems.append(
                 "AI evaluation needs an OpenAI, Groq or Gemini judge. Pick"
-                " one as the judge in Options, or turn evaluation off."
+                " one as the judge in Edit agent, or turn evaluation off."
             )
         elif judge not in labels:
             problems.append(f"evals.judge_provider '{choice}' isn't supported.")

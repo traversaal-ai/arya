@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Spinner from "./Spinner.jsx";
 
 /* Per-session timeline (plan graph 19): every turn of a call as bars on
    one time axis, rebuilt from the stored stage metrics. Shown behind a
@@ -57,7 +58,7 @@ export default function Timeline({ fetch }) {
   }, [fetch]);
 
   if (err) return <p className="trend-empty">{err}</p>;
-  if (!data) return <div className="spin" />;
+  if (!data) return <Spinner />;
   return <TimelineView data={data} />;
 }
 

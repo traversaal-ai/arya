@@ -201,7 +201,7 @@ docker system prune -a
 Then retry, or skip the local-model services entirely:
 
 ```bash
-docker compose up --build api agent-worker livekit postgres qdrant seaweedfs
+docker compose up --build api agent-worker arya-mcp livekit postgres qdrant seaweedfs
 ```
 
 ### Mac says "your system has run out of application memory"
@@ -278,15 +278,15 @@ and accept the voice terms, then call again. The worker log shows
 
 ### "Before this agent can run: ... key is missing"
 
-Paste the key into the selected provider card on the abilities screen (it is
-right under the card's title). Keys for optional abilities (web search,
-memory, evaluation) live inside **Advanced settings** on that screen, which
-opens by itself when one of them is missing. The review screen lists exactly
-what is missing for the provider and abilities you picked.
+Press **Edit agent** and paste the key under **Voice provider**, in the card
+of the provider you picked. Keys for optional features (web search, memory,
+evaluation) live inside **Advanced settings** on the same screen, which
+opens by itself when one of them is missing. The Preview screen lists
+exactly what is missing.
 
 ### The first local-provider call is slow or silent
 
-Whisper, Llama and Kokoro download once, on first use, and it is a few GB.
+Whisper, Qwen and Kokoro download once, on first use, and it is a few GB.
 Give it a few minutes and try again:
 
 ```bash
@@ -296,8 +296,8 @@ docker compose logs -f speaches ollama
 ### `vLLM backend needs an LLM endpoint URL`
 
 The vLLM backend has no bundled server to fall back to, unlike Ollama. Paste
-its endpoint and model id under **Advanced settings → Models and voice** on
-the abilities screen (the panel opens by itself while the URL is blank),
+its endpoint and model id under **Edit agent**, **Advanced settings**,
+**Models and voice** (the panel opens by itself while the URL is blank),
 then press **Check** to confirm the server is reachable and serving that
 model.
 
@@ -338,7 +338,7 @@ docker compose logs -f api
 
 Retrieval is scoped per agent, and a chip means "used in the answer", not
 "retrieved". Check: documents belong to the agent that uploaded them,
-`Documents (RAG)` is on for the agent you are calling, and your question
+**Knowledge base (RAG)** is on for the agent you are calling, and your question
 uses words that appear in the document.
 
 ### RAG stops working after pointing the LLM somewhere else

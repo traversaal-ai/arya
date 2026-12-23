@@ -40,20 +40,25 @@ from livekit.agents import (
     stt as lk_stt,
 )
 
+import call_failure
+import call_results
 import catalog
 import config
 import connectors
 import db
+import hold_line
 import itinerary_email
 import links as links_mod
 import suggestions as suggestions_mod
 import memory as memory_mod
 import providers
 import rag
+import redact
 import tools as tools_mod
 import trip_planner
 import worker_observability
 
+redact.quiet_logs()
 logger = logging.getLogger("agent")
 
 load_dotenv(pathlib.Path(__file__).parent.parent / ".env.local")
@@ -124,6 +129,7 @@ def _turn_metric_row(record: dict) -> dict:
 
 
 def _log_rag(record: dict) -> None:
+    record = {**record, "query": redact.scrub(record.get("query"))}
     # Local JSONL (debugging artifact, container-scoped) …
     try:
         _rag_metrics_path.parent.mkdir(exist_ok=True)
@@ -469,7 +475,7 @@ async def _retrieve(query: str, cfg: dict, keys: dict) -> list[dict]:
     prof = config.embedding_profile(cfg, keys)
     vector = (
         await rag.embed_texts(
-            [query],
+            [redact.scrub(query)],
             base_url=prof["base_url"],
             api_key=prof["api_key"],
             model=prof["model"],
@@ -481,7 +487,7 @@ async def _retrieve(query: str, cfg: dict, keys: dict) -> list[dict]:
         prof["collection"],
         vector,
         cfg.get("rag", {}).get("top_k", 5),
-        cfg.get("id"),  # own docs + untagged shared docs
+        cfg.get("id"),  # own docs + docs shared with every agent
     )
 
 
@@ -641,6 +647,12 @@ class Assistant(Agent):
                         logger.info("STT echoed its vocabulary hint; dropped")
                         continue
                     alt.text = cleaned
+            if (isinstance(ev, lk_stt.SpeechEvent) and ev.alternatives
+                    and ev.type == lk_stt.SpeechEventType.FINAL_TRANSCRIPT
+                    and providers.is_backchannel(
+                        ev.alternatives[0].text or "", self.session)):
+                logger.info("one word over a busy agent; not an interruption")
+                continue
             yield ev
 
     async def transcription_node(self, text, model_settings):
@@ -650,9 +662,17 @@ class Assistant(Agent):
         async for out in _transcript_display(text):
             yield out
 
+    def _note_nothing_found(self, new_message) -> None:
+        """The lookup came back empty, timed out or failed. Unless the model
+        is told, it cannot know a search ran at all, and it answers about
+        the business from general knowledge."""
+        new_message.content.append(catalog.get("prompt_blocks")[
+            "rag_none_found_web" if self._web_on else "rag_none_found_no_web"])
+
     async def on_user_turn_completed(self, turn_ctx, new_message):
         """Per-turn hook: RAG retrieval with a hard timeout so it can never
-        stall a turn; any failure means proceeding without KB context.
+        stall a turn; any failure means proceeding without KB context, and
+        telling the model so.
         Closing turns skip retrieval (no junk grounding on farewells) —
         ending the call is NOT tied to speech in any way.
         """
@@ -681,12 +701,23 @@ class Assistant(Agent):
         # Embed the query with recent turns prepended so pronoun follow-ups
         # and STT-mangled names retrieve on conversation context, not the
         # bare utterance. Previously-injected KB excerpts are filtered out.
+        # Both are stored or sent to a side service, so a PIN given in answer
+        # to the agent's question is masked here, where that question is known.
+        asked, masked = "", {}
+        for item in turn_ctx.items:
+            role = getattr(item, "role", None)
+            if role in ("user", "assistant") and item is not new_message:
+                said = _without_excerpts(getattr(item, "text_content", None) or "")
+                masked[id(item)] = redact.scrub(said, asked if role == "user" else "")
+                if role == "assistant":
+                    asked = said
+        query = redact.scrub(query, asked)
         embed_query = query
         prior = []
         n_ctx = cfg.get("query_context_turns", 1)
         if n_ctx:
             prior = [
-                f"{item.role}: {_without_excerpts(item.text_content)}"
+                f"{item.role}: {masked[id(item)]}"
                 for item in turn_ctx.items
                 if item is not new_message
                 and getattr(item, "role", None) in ("user", "assistant")
@@ -719,11 +750,13 @@ class Assistant(Agent):
                 "error": f"{type(e).__name__}: {e}",
                 "injected": False,
             })
+            self._note_nothing_found(new_message)
             return
         latency_s = round(time.monotonic() - t0, 4)
         raw_hits = list(hits)
-        if cfg.get("min_score") is not None:
-            hits = [h for h in hits if h["score"] >= cfg["min_score"]]
+        min_score = config.rag_min_score(self._cfg)
+        if min_score is not None:
+            hits = [h for h in hits if h["score"] >= min_score]
         # Relative gate: absolute thresholds don't separate well on small
         # KBs (nomic scores nearly everything 0.45+), but chunks far below
         # the turn's best hit are echoes, not evidence.
@@ -739,7 +772,7 @@ class Assistant(Agent):
             "profile": cfg.get("embedding_profile", "nomic"),
             "query": query,
             "top_k": cfg.get("top_k", 5),
-            "min_score": cfg.get("min_score"),
+            "min_score": min_score,
             "latency_s": latency_s,
             "context_turns": len(prior),
             "scores": [round(h["score"], 4) for h in raw_hits],
@@ -750,6 +783,7 @@ class Assistant(Agent):
         })
         if not hits:
             logger.info("RAG: no hits above min_score, nothing injected")
+            self._note_nothing_found(new_message)
             return
         context = "\n---\n".join(
             f"[source: {h['filename']}]\n{h['text']}" for h in hits
@@ -778,7 +812,7 @@ class Assistant(Agent):
             + fallback
             + blocks["kb_injection_suffix"]
             + "\n"
-            + context
+            + tools_mod.as_data("documents", context)
         )
         self._last_citations = [
             {
@@ -848,6 +882,10 @@ def _prewarm(proc) -> None:
         AsyncOpenAI(api_key="prewarm", base_url="http://127.0.0.1:9")
     except Exception as e:
         logger.debug(f"prewarm client skipped: {e}")
+    try:
+        providers.vad()
+    except Exception as e:
+        logger.debug(f"prewarm voice activity model skipped: {e}")
 
 
 server = AgentServer(
@@ -885,15 +923,21 @@ MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 def _without_excerpts(text: str) -> str:
     """A user turn as the person wrote it.
 
-    The RAG step appends the knowledge-base excerpts to the SAME user
-    message, after the catalog preamble, so the model reads them as
-    reference material that came with the question. Everything that
+    The RAG step appends the knowledge-base excerpts (or a note that there
+    are none) to the SAME user message, after the catalog text, so the
+    model reads them as reference material that came with the question.
+    Everything that
     records or reasons about what the person said (History, memory, the
     link resolver, evals) wants the words before that preamble.
     """
-    preamble = catalog.get("prompt_blocks")["kb_injection_preamble"]
-    head, sep, _rest = (text or "").partition(preamble)
-    return head.rstrip() if sep else (text or "")
+    blocks = catalog.get("prompt_blocks")
+    text = text or ""
+    for marker in ("kb_injection_preamble", "rag_none_found_web",
+                   "rag_none_found_no_web"):
+        head, sep, _rest = text.partition(blocks[marker])
+        if sep:
+            return head.rstrip()
+    return text
 
 
 def _without_spoken_output_rules(text: str, blocks: dict) -> str:
@@ -1004,6 +1048,43 @@ async def _replay_channel_history(dsn, meta, conversation_id, agent):
 # auto-dispatch. Must match the API's ARYA_AGENT_NAME.
 @server.rtc_session(agent_name=os.environ.get("ARYA_AGENT_NAME", "arya"))
 async def my_agent(ctx: JobContext):
+    """The job entrypoint: run the call, and never leave a caller alone in
+    a silent room because it could not be set up."""
+    try:
+        await _run_call(ctx)
+    except Exception:
+        logger.exception("the call could not be set up")
+        await _refuse_call(ctx, "Something went wrong while starting the call.")
+
+
+async def _refuse_call(ctx: JobContext, why: str) -> None:
+    """Tell the caller this call cannot start, and close it. `why` names a
+    setting or a key, so only the owner testing in the builder sees it."""
+    meta = _job_meta(ctx)
+    public = bool(meta.get("deployment_id"))
+    logger.error(f"call refused: {why}")
+
+    async def record():
+        if not meta.get("conversation_id"):
+            return
+        pool = await db.get_pool(config.database_url())
+        await pool.execute(
+            # A reason already there wins: the caller had hung up by then.
+            "UPDATE conversations SET ended_at = now(), metadata ="
+            " '{\"ended_reason\": \"error\"}'::jsonb"
+            " || COALESCE(metadata, '{}'::jsonb) WHERE id = $1",
+            uuid.UUID(meta["conversation_id"]),
+        )
+
+    await call_failure.refuse(
+        ctx,
+        catalog.get("prompt_blocks")["start_failed"] if public
+        else f"This agent cannot take the call. {why}",
+        record=record,
+    )
+
+
+async def _run_call(ctx: JobContext):
     # Fresh read per job. Explicit dispatch says WHICH agent this room is
     # for; without metadata (console/CLI/auto-dispatch) fall back to the
     # global active agent, exactly the old behavior.
@@ -1017,11 +1098,15 @@ async def my_agent(ctx: JobContext):
             # FAIL CLOSED. Falling back to load_active() here would answer
             # this room with whatever agent was activated last — the exact
             # bug per-agent dispatch exists to fix.
-            logger.error(f"agent '{requested}' not found — refusing the job")
-            ctx.shutdown(reason="unknown agent")
+            await _refuse_call(ctx, f"Agent '{requested}' could not be loaded.")
             return
     else:
-        cfg = config.load_active()
+        cfg = config.active_agent()
+        if cfg is None and ctx.is_fake_job():
+            cfg = config.load_active()  # console run on a fresh checkout
+        if cfg is None:
+            await _refuse_call(ctx, "No agent is active. Activate one first.")
+            return
 
     ctx.log_context_fields = {"room": ctx.room.name}
     logger.info(
@@ -1033,10 +1118,16 @@ async def my_agent(ctx: JobContext):
     # Catalogs (model defaults/flags) are DB-backed and can change between
     # calls — pull the latest snapshot before building the session. DB
     # trouble degrades to the built-in seeds (console runs, tests).
-    try:
-        await catalog.refresh(await db.get_pool(dsn), force=True)
-    except Exception as e:
-        logger.warning(f"catalog refresh skipped (built-in defaults): {e}")
+    async def _refresh_catalogs():
+        try:
+            await catalog.refresh(await db.get_pool(dsn), force=True)
+        except Exception as e:
+            logger.warning(f"catalog refresh skipped (built-in defaults): {e}")
+
+    # The caller waits for everything below, so what does not depend on
+    # each other runs together: this with the conversation row, and memory
+    # recall with the connectors.
+    catalogs = asyncio.create_task(_refresh_catalogs())
 
     # Conversation persistence: POST /api/conversations creates the row
     # before the session starts — attach by the id the dispatch metadata
@@ -1071,9 +1162,18 @@ async def my_agent(ctx: JobContext):
     except Exception as e:
         logger.warning(f"conversation row skipped: {e}")
 
-    # Long-term memory: recall once (hard timeout inside), append to the
+    await catalogs
+    problems = config.start_problems(cfg, keys, text_only=bool(meta.get("channel")))
+    if problems:
+        await _refuse_call(ctx, " ".join(problems))
+        return
+
+    # Long-term memory: recall once (hard timeout inside), add to the
     # system prompt; each user turn is queued for fact extraction below.
+    # Recall runs while the connectors come up; `mem_at` keeps its place in
+    # the prompt.
     mem = None
+    recall = None
     mem_cfg = cfg.get("memory", {})
     # {agent_name} / {business_name} are filled here, per call, so a rename
     # on the Options screen reaches the model without a prompt edit.
@@ -1094,19 +1194,17 @@ async def my_agent(ctx: JobContext):
                 agent_id=cfg.get("id"),
                 scope=mem_cfg.get("scope", "agent"),
             )
-            notes = await mem.recall(
+            recall = asyncio.create_task(mem.recall(
                 catalog.get("prompt_blocks")["memory_recall_query"].format(
                     agent_name=cfg.get("name", "assistant")
                 ),
                 limit=mem_cfg.get("recall_limit", 5),
                 timeout=mem_cfg.get("recall_timeout_s", 2.0),
-            )
-            instructions += memory_mod.memory_block(notes)
-            if notes:
-                logger.info(f"memory: recalled {len(notes)} note(s)")
+            ))
         except Exception as e:
             logger.warning(f"memory disabled for this call: {e}")
             mem = None
+    mem_at = len(instructions)
 
     # Embedding warmup: the first embed call of a session pays cold-start
     # costs (ollama loading the model into memory) and can blow the RAG
@@ -1256,6 +1354,16 @@ async def my_agent(ctx: JobContext):
         if planner is not None:
             tool_list.append(planner)
             instructions += trip_planner.prompt_block()
+    if recall is not None:
+        try:
+            notes = await recall
+            instructions = (instructions[:mem_at] + memory_mod.memory_block(notes)
+                            + instructions[mem_at:])
+            if notes:
+                logger.info(f"memory: recalled {len(notes)} note(s)")
+        except Exception as e:
+            logger.warning(f"memory disabled for this call: {e}")
+            mem = None
     has_tools = bool(tool_list) or any(c["tool_names"] for c in live_connectors)
     # A channel thread is text in, text out: no speech stages at all (see
     # providers._session for the Gemini reason).
@@ -1286,6 +1394,7 @@ async def my_agent(ctx: JobContext):
     _cit_seq = {"n": 0}
     _opts_held = {"n": 0}  # bubbles skipped while option cards wait for the right one
     _last_user = {"text": ""}  # the caller's most recent turn, for the link resolver
+    _last_agent = {"text": ""}  # what the agent said last, so a bare answer to "your PIN?" is masked
     _last_web = {"cits": []}  # last turn's web citations, so "send me that link" one turn later still resolves
     _greet = {"text": ""}  # the spoken greeting, so its bubble gets the template's openers
     # Why the call ended, for the Insights endings breakdown. Writers, in
@@ -1296,6 +1405,38 @@ async def my_agent(ctx: JobContext):
     # "user_ended" API-side. Anything left NULL reads as "unknown", which
     # is deliberately not a claim about what happened.
     _end_reason = {"v": None}
+
+    # A failed model stage: apologise, then end the call rather than leave
+    # the caller in silence. Attached before session.start because the
+    # greeting is the first thing that can fail.
+    async def _show_line(text: str) -> None:
+        await call_failure.show_on_screen(ctx.room, text)
+        # Shown, not spoken, so the session never announces it: record it
+        # here or History would end one line before the call did.
+        _record_item(lk_llm.ChatMessage(role="assistant", content=[text]))
+
+    async def _end_room() -> None:
+        await ctx.api.room.delete_room(
+            lk_api.DeleteRoomRequest(room=ctx.room.name)
+        )
+
+    def _failure_lines() -> tuple[str, str]:
+        blocks = catalog.get("prompt_blocks")
+        return blocks["failure_retry"], blocks["failure_ended"]
+
+    guard = call_failure.CallGuard(
+        session, show=_show_line, end_room=_end_room, lines=_failure_lines,
+        on_ending=lambda: _end_reason.update(v="error"),
+    ).attach()
+
+    # A chat thread needs no filler: the bridge sends its own "still
+    # working on it" when a reply is slow.
+    if not channel:
+        def _hold_lines() -> tuple[str, str]:
+            blocks = catalog.get("prompt_blocks")
+            return blocks["hold_line"], blocks["hold_line_again"]
+
+        hold_line.HoldLine(session, _hold_lines).attach()
 
     @session.on("conversation_item_added")
     def _on_item_added(ev):
@@ -1314,9 +1455,14 @@ async def my_agent(ctx: JobContext):
         if m is not None:
             logger.info(f"turn metrics ({item.role}): {m}")
         role = getattr(item, "role", None)
-        text = _without_excerpts(getattr(item, "text_content", None) or "")
+        # Card and account numbers go no further than the live providers.
+        said = _without_excerpts(getattr(item, "text_content", None) or "")
+        text = redact.scrub(said, _last_agent["text"] if role == "user" else "")
+        if role == "assistant":
+            _last_agent["text"] = said
         if role == "user":
             _activity["t"] = time.monotonic()
+            guard.caller_turn()
             _last_user["text"] = text
         # Memory: user turns only (each add is a Mem0-side LLM call),
         # capped per call via memory.max_writes_per_call.
@@ -1495,7 +1641,7 @@ async def my_agent(ctx: JobContext):
                     " citations, options, links, metrics) VALUES ($1, $2, $3, $4, $5, $6, $7)",
                     conversation_id,
                     item.role,
-                    _without_excerpts(item.text_content or ""),
+                    text,
                     citations,
                     json.dumps(opts) if opts else None,
                     json.dumps(links_out) if links_out else None,
@@ -1533,8 +1679,8 @@ async def my_agent(ctx: JobContext):
                     " connection_id, tool, arguments, ok, error, latency_ms)"
                     " VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)",
                     ctx.room.name, cfg.get("id"), conversation_id, conn_id, tool,
-                    json.dumps(args) if args is not None else None,
-                    ok, error, latency_ms,
+                    json.dumps(redact.scrub_all(args)) if args is not None else None,
+                    ok, redact.scrub(error), latency_ms,
                 )
             except Exception as e:
                 logger.debug(f"tool event write skipped: {e}")
@@ -1680,6 +1826,100 @@ async def my_agent(ctx: JobContext):
             _record_item(user_msg)
             sess.generate_reply()
 
+    # Both of these are set up before the call starts, not after the
+    # greeting: a caller who hangs up during it must still be recorded.
+    #
+    # How the caller's connection actually went away, for the endings card.
+    # LiveKit reports a per-participant disconnect_reason; only two buckets
+    # are honest enough to show:
+    #   CLIENT_INITIATED  the browser SDK sent a clean leave. That is the
+    #                     End button AND a closed tab or navigation (the
+    #                     SDK leaves on page unload), so both read as a
+    #                     deliberate hang-up.
+    #   timeout/failure   no leave arrived and the server gave up on the
+    #                     participant: network drop, sleeping device,
+    #                     killed process.
+    # Everything else (ROOM_DELETED from our own watchdog deletion,
+    # migrations, shutdowns) is intentionally NOT mapped: those either
+    # already have a better reason recorded or say nothing about the
+    # caller. A backgrounded mobile browser can skip its unload handler
+    # and surface as a timeout, so "connection lost" is a best effort
+    # signal and is labeled softly in the UI rather than as a fact.
+    # ParticipantKind is a protobuf enum wrapper, so members are read by
+    # name through Value() rather than as attributes.
+    _AGENT_KIND = rtc.ParticipantKind.Value("PARTICIPANT_KIND_AGENT")
+    _DR = rtc.DisconnectReason
+    _LOST = {
+        _DR.CONNECTION_TIMEOUT,
+        _DR.MEDIA_FAILURE,
+        _DR.SIGNAL_CLOSE,
+        _DR.STATE_MISMATCH,
+        _DR.JOIN_FAILURE,
+    }
+
+    @ctx.room.on("participant_disconnected")
+    def _on_participant_disconnected(participant):
+        # Agents are participants too; only the human's exit is a call
+        # ending. Filter on kind when the SDK reports it, and never
+        # overwrite a reason the watchdog or the API already decided.
+        kind = getattr(participant, "kind", None)
+        if kind is not None and kind == _AGENT_KIND:
+            return
+        if _end_reason["v"]:
+            return
+        reason = getattr(participant, "disconnect_reason", None)
+        if reason == _DR.CLIENT_INITIATED:
+            _end_reason["v"] = "user_ended"
+        elif reason in _LOST:
+            _end_reason["v"] = "connection_lost"
+        logger.info(
+            f"participant left: reason={reason} -> {_end_reason['v'] or 'unclassified'}"
+        )
+
+    # End-of-call cumulative usage summary (per-model tokens/requests).
+    async def _log_session_usage():
+        usage = getattr(session, "usage", None)
+        logger.info(f"session usage summary: {usage}")
+        # Structured, not str(usage): AgentSessionUsage's repr silently
+        # drops zero-valued fields, which made the old string unparseable.
+        try:
+            usage_json = [
+                u.model_dump(mode="json") for u in usage.model_usage
+            ] if usage else []
+        except Exception:
+            usage_json = []
+        patch = {"usage": usage_json}
+        if guard.unresolved:
+            # The caller hung up, or the clock ran out, on a stage that had
+            # failed and not recovered: the failure is why the call ended.
+            _end_reason["v"] = "error"
+        if _end_reason["v"]:
+            # Only when a watchdog set it — never overwrite the API's
+            # "user_ended" stamp with a null.
+            patch["ended_reason"] = _end_reason["v"]
+        if user_id:
+            patch["user_id"] = user_id
+        try:
+            pool = await db.get_pool(dsn)
+            await pool.execute(
+                # MERGE into metadata (never replace): the row already
+                # carries agent_id/agent_name/user_id stamped at creation —
+                # a plain assignment wiped them and History fell back to
+                # showing the room id.
+                "UPDATE conversations SET ended_at = now(),"
+                " metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb"
+                " WHERE id = $1",
+                conversation_id,
+                json.dumps(patch, default=str),
+            )
+        except Exception as e:
+            logger.warning(f"conversation close skipped: {e}")
+            return
+        # After the row is closed, so the result carries the final reason.
+        await call_results.deliver(cfg, keys, pool, conversation_id)
+
+    ctx.add_shutdown_callback(_log_session_usage)
+
     await session.start(
         agent=agent,
         room=ctx.room,
@@ -1710,6 +1950,7 @@ async def my_agent(ctx: JobContext):
         greeting = config.render_vars((cfg.get("greeting") or "").strip(), cfg)
         if greeting:
             _greet["text"] = greeting
+            guard.greeting = greeting
             await session.say(greeting)
         else:
             await session.generate_reply(
@@ -1796,8 +2037,9 @@ async def my_agent(ctx: JobContext):
             await ctx.room.local_participant.send_text("1", topic="arya.ready")
     _activity["t"] = time.monotonic()  # the clock starts after the greeting
 
-    # Inactivity watchdog — the ONLY automatic way a call ends (the other
-    # path is the UI's End-call button). No verbal cue can hang up. A
+    # Inactivity watchdog. Besides it, a call ends by the time limit below,
+    # by a model that keeps failing (call_failure.py) or by the UI's
+    # End-call button. No verbal cue can hang up. A
     # gentle warning fires 30s before the cutoff, then a sign-off, then
     # the room is deleted.
     inact_s = cfg.get("session", {}).get("inactivity_timeout_s", 180)
@@ -1806,27 +2048,33 @@ async def my_agent(ctx: JobContext):
         warned = False
         while True:
             await asyncio.sleep(5)
-            idle = time.monotonic() - _activity["t"]
-            if idle < max(10.0, inact_s - 30):
-                warned = False
-                continue
-            # Wall-clock cap (public embeds): warn, sign off, delete —
-            # never a hard cut. meta carries it from the deployment row.
+            if guard.ending:
+                return  # already being ended, with its own words
+            # Wall-clock cap (public embeds): sign off, delete — never a
+            # hard cut. meta carries it from the deployment row. Checked
+            # before the idle clock: a caller who keeps talking is exactly
+            # who it is for.
             cap = meta.get("max_session_seconds")
             if cap and time.monotonic() - _t_session_start > float(cap):
                 logger.info(f"session cap ({cap}s) — ending the call")
                 _end_reason["v"] = "time_limit"
                 with contextlib.suppress(Exception):
-                    handle = session.say(
-                        (cfg.get("session", {}) or {}).get("signoff_text")
-                        or catalog.get("prompt_blocks")["inactivity_signoff"]
-                    )
-                    await handle
+                    # Not interruptible, and bounded, or the caller could
+                    # talk over the end of the call for ever.
+                    await session.interrupt()
+                    await asyncio.wait_for(session.say(
+                        catalog.get("prompt_blocks")["time_limit_signoff"],
+                        allow_interruptions=False,
+                    ), call_failure.SPEAK_TIMEOUT_S)
                 with contextlib.suppress(Exception):
                     await ctx.api.room.delete_room(
                         lk_api.DeleteRoomRequest(room=ctx.room.name)
                     )
                 return
+            idle = time.monotonic() - _activity["t"]
+            if idle < max(10.0, inact_s - 30):
+                warned = False
+                continue
             if idle < inact_s:
                 if not warned:
                     warned = True
@@ -1856,53 +2104,6 @@ async def my_agent(ctx: JobContext):
                 )
             return
 
-    # How the caller's connection actually went away, for the endings card.
-    # LiveKit reports a per-participant disconnect_reason; only two buckets
-    # are honest enough to show:
-    #   CLIENT_INITIATED  the browser SDK sent a clean leave. That is the
-    #                     End button AND a closed tab or navigation (the
-    #                     SDK leaves on page unload), so both read as a
-    #                     deliberate hang-up.
-    #   timeout/failure   no leave arrived and the server gave up on the
-    #                     participant: network drop, sleeping device,
-    #                     killed process.
-    # Everything else (ROOM_DELETED from our own watchdog deletion,
-    # migrations, shutdowns) is intentionally NOT mapped: those either
-    # already have a better reason recorded or say nothing about the
-    # caller. A backgrounded mobile browser can skip its unload handler
-    # and surface as a timeout, so "connection lost" is a best effort
-    # signal and is labeled softly in the UI rather than as a fact.
-    # ParticipantKind is a protobuf enum wrapper, so members are read by
-    # name through Value() rather than as attributes.
-    _AGENT_KIND = rtc.ParticipantKind.Value("PARTICIPANT_KIND_AGENT")
-    _DR = rtc.DisconnectReason
-    _LOST = {
-        _DR.CONNECTION_TIMEOUT,
-        _DR.MEDIA_FAILURE,
-        _DR.SIGNAL_CLOSE,
-        _DR.STATE_MISMATCH,
-        _DR.JOIN_FAILURE,
-    }
-
-    @ctx.room.on("participant_disconnected")
-    def _on_participant_disconnected(participant):
-        # Agents are participants too; only the human's exit is a call
-        # ending. Filter on kind when the SDK reports it, and never
-        # overwrite a reason the watchdog or the API already decided.
-        kind = getattr(participant, "kind", None)
-        if kind is not None and kind == _AGENT_KIND:
-            return
-        if _end_reason["v"]:
-            return
-        reason = getattr(participant, "disconnect_reason", None)
-        if reason == _DR.CLIENT_INITIATED:
-            _end_reason["v"] = "user_ended"
-        elif reason in _LOST:
-            _end_reason["v"] = "connection_lost"
-        logger.info(
-            f"participant left: reason={reason} -> {_end_reason['v'] or 'unclassified'}"
-        )
-
     # Not on a messaging channel. Silence in a WhatsApp thread means the
     # customer is busy, not that the conversation is over, and a spoken
     # "are you still there?" written into a chat reads as a bot talking to
@@ -1915,43 +2116,6 @@ async def my_agent(ctx: JobContext):
             watchdog.cancel()
 
     ctx.add_shutdown_callback(_cancel_watchdog)
-
-    # End-of-call cumulative usage summary (per-model tokens/requests).
-    async def _log_session_usage():
-        usage = getattr(session, "usage", None)
-        logger.info(f"session usage summary: {usage}")
-        # Structured, not str(usage): AgentSessionUsage's repr silently
-        # drops zero-valued fields, which made the old string unparseable.
-        try:
-            usage_json = [
-                u.model_dump(mode="json") for u in usage.model_usage
-            ] if usage else []
-        except Exception:
-            usage_json = []
-        patch = {"usage": usage_json}
-        if _end_reason["v"]:
-            # Only when a watchdog set it — never overwrite the API's
-            # "user_ended" stamp with a null.
-            patch["ended_reason"] = _end_reason["v"]
-        if user_id:
-            patch["user_id"] = user_id
-        try:
-            pool = await db.get_pool(dsn)
-            await pool.execute(
-                # MERGE into metadata (never replace): the row already
-                # carries agent_id/agent_name/user_id stamped at creation —
-                # a plain assignment wiped them and History fell back to
-                # showing the room id.
-                "UPDATE conversations SET ended_at = now(),"
-                " metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb"
-                " WHERE id = $1",
-                conversation_id,
-                json.dumps(patch, default=str),
-            )
-        except Exception as e:
-            logger.warning(f"conversation close skipped: {e}")
-
-    ctx.add_shutdown_callback(_log_session_usage)
 
     # AI-judged evals (opt-in, cfg.evals.enabled): after the call, a
     # JudgeGroup reads the finished transcript and grades it — one LLM call
@@ -1976,6 +2140,7 @@ async def my_agent(ctx: JobContext):
             logger.warning(f"evals skipped: SDK has no evals module ({e})")
             return
         history = session.history
+        redact.scrub_history(history)
         # The conversation as the transcript shows it: user and assistant
         # messages with text, minus the knowledge-base excerpts the RAG step
         # injects as assistant-role context (those are not replies).
@@ -2003,10 +2168,13 @@ async def my_agent(ctx: JobContext):
         fallback_llm = providers.build_judge_llm(cfg, keys, fallback=True)
         deadline = time.monotonic() + float(os.environ.get("EVALS_TIMEOUT_S", "75"))
 
-        def _left(floor: float = 8.0) -> float:
+        def _left() -> float:
             # One shared budget across every pass, so a slow primary plus a
             # fallback retry can never outlive the worker's shutdown grace.
-            return max(floor, deadline - time.monotonic())
+            # Past it nothing more starts (0 = time out at once): a floor of
+            # a few seconds per request, over a long call's worth of
+            # answers, ran past the grace and the whole score was lost.
+            return max(0.0, deadline - time.monotonic())
 
         class GroundingJudge(Judge):
             """Deterministic (no LLM call): did the answers that received
@@ -2078,6 +2246,15 @@ async def my_agent(ctx: JobContext):
                 )
             except Exception as e:
                 logger.warning(f"evals write skipped: {e}")
+
+        # Written first and replaced by the result: if the worker is stopped
+        # while scoring, the call says so instead of looking never scored.
+        await _write_evals({
+            "error": "unfinished: scoring takes up to"
+            f" {int(deadline - time.monotonic()) + 1} seconds after a call; if"
+            " this stays, the worker stopped before it was done",
+            "model": str(getattr(judge_llm, "model", "") or ""),
+        })
 
         judgments: dict = {}
         used_fallback: list[str] = []
@@ -2206,7 +2383,7 @@ async def my_agent(ctx: JobContext):
             )
             ectx.add_message(role="user", content=body)
             model_name = str(getattr(llm_, "model", "") or "")
-            extra = {} if "gpt-5" in model_name else {"temperature": 0.0}
+            extra = providers.judge_kwargs(model_name)
             resp = await llm_.chat(
                 chat_ctx=ectx,
                 tools=[tool],

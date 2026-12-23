@@ -263,6 +263,15 @@ export default function ChannelsCard({ agentId, capConcurrent, engine = null, he
             </span>
           </div>
 
+          {c.signed_out && (
+            <div className="note warn" role="alert" style={{ marginTop: 10 }}>
+              <b>This number is signed out.</b> Its saved credentials cannot be
+              read, because ARYA_SECRET_KEY is not the one they were saved
+              with. Put the original key back in .env, or disconnect the number
+              and connect it again.
+            </div>
+          )}
+
           <CopyField
             label="Callback URL for Meta"
             value={c.webhook_url}
@@ -315,7 +324,7 @@ export default function ChannelsCard({ agentId, capConcurrent, engine = null, he
             </select>
             <div className="hint">
               {shown(c, "images") === "auto" && !c.agent_vision
-                ? "This agent's model cannot read images, so photos are declined politely. Switch it to an OpenAI model on Options to change that."
+                ? "This agent's model cannot read images, so photos are declined politely. Switch it to an OpenAI model in Edit agent to change that."
                 : "A photo reaches the agent with its caption. Anything it cannot make out, it says so."}
             </div>
           </div>
@@ -543,7 +552,7 @@ export default function ChannelsCard({ agentId, capConcurrent, engine = null, he
         title="Disconnect this number?"
         body={
           removing
-            ? `${removing.display_number || removing.phone_number_id} stops answering immediately. Past conversations stay in History, and you can connect it again later.`
+            ? `${removing.display_number || removing.phone_number_id} stops answering immediately. Past conversations stay in Conversations, and you can connect it again later.`
             : ""
         }
         confirmLabel="Disconnect"

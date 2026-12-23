@@ -1,22 +1,24 @@
-// Same convention as the arya builder: point at a different backend with
-// ?api=, default to same-origin otherwise (the FastAPI backend serves this
-// SPA in production; the Vite dev server proxies /api).
-const params = new URLSearchParams(location.search);
-export const API_BASE = params.get("api") || "";
+// Always same-origin: the FastAPI backend serves this SPA, and the Vite dev
+// server proxies /api (VITE_API_PROXY points it elsewhere). The address is
+// deliberately not configurable from the URL: a link carrying ?api= used to
+// send the admin token to whatever server the link named.
 
-// Admin token for a deployed builder (ARYA_ADMIN_TOKEN on the backend).
-// `?admin=<token>` stashes it once and is stripped from the URL so the
-// token never lingers in history or shared links. Locally (no token set
-// server-side) none of this is ever exercised.
-if (params.get("admin")) {
-  localStorage.setItem("arya_admin_token", params.get("admin"));
+// Signing in trades ARYA_ADMIN_TOKEN for an HttpOnly cookie. This page never
+// stores the token, so no script on it can read the login back. The browser
+// attaches the cookie to every same-origin request by itself.
+export const signIn = (token) =>
+  req("/api/admin/login", {
+    method: "POST",
+    body: JSON.stringify({ token: token.trim() }),
+  });
+// Older builds kept the token here. Clear it out of returning browsers.
+localStorage.removeItem("arya_admin_token");
+// Old links carried the token as ?admin=. Ignored now, and taken out of the
+// address bar so it does not stay in history.
+if (new URLSearchParams(location.search).has("admin")) {
   const u = new URL(location.href);
   u.searchParams.delete("admin");
   history.replaceState({}, "", u.pathname + u.search + u.hash);
-}
-export const adminToken = () => localStorage.getItem("arya_admin_token") || "";
-export function setAdminToken(t) {
-  localStorage.setItem("arya_admin_token", (t || "").trim());
 }
 
 // Stable per-browser user id — becomes the LiveKit participant identity and
@@ -31,21 +33,27 @@ export function userId() {
 }
 
 async function req(path, options = {}) {
-  // Headers are always an object now: the admin header must also ride on
-  // FormData uploads (the old ternary set headers to undefined for those).
   const headers = { ...(options.headers || {}) };
   if (options.body && !(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
   }
-  if (adminToken()) headers["X-Arya-Admin-Token"] = adminToken();
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let res;
+  try {
+    res = await fetch(path, { ...options, headers });
+  } catch {
+    // The browser's own text here is "Failed to fetch" or "Load failed".
+    throw new Error("Arya did not answer. Check that it is running, then try again.");
+  }
   if (res.status === 401) {
     // Central signal: App shows the one unlock prompt, whichever screen's
     // fetch tripped the gate.
     window.dispatchEvent(new Event("arya:admin-required"));
   }
   if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`;
+    let detail =
+      res.status >= 500
+        ? `Arya had a problem (error ${res.status}). Try again in a moment.`
+        : `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
       if (body.detail) detail = body.detail;
@@ -79,6 +87,16 @@ export const deleteAgent = (id) =>
 export const getActive = () => req("/api/agents/active");
 export const putActive = (body) =>
   req("/api/agents/active", { method: "PUT", body: JSON.stringify(body) });
+// Earlier versions of a saved agent. The list names what differs from now;
+// going back answers like putActive, plus the new version's number.
+export const getVersions = (id) => req(`/api/agents/${id}/versions`);
+export const noteVersion = (id, number, note) =>
+  req(`/api/agents/${id}/versions/${number}`, {
+    method: "PATCH",
+    body: JSON.stringify({ note }),
+  });
+export const restoreVersion = (id, number) =>
+  req(`/api/agents/${id}/versions/${number}/restore`, { method: "POST" });
 export const generatePrompt = (business, ragEnabled) =>
   req("/api/agents/generate-prompt", {
     method: "POST",
@@ -90,13 +108,10 @@ export const fetchWebsite = (url) =>
     body: JSON.stringify({ url }),
   });
 // Voice previews are fetched by VoicePreview.jsx with plain fetch (it
-// needs the status code and the bytes), so it builds the URL and the
-// admin header here rather than through req().
+// needs the status code and the bytes), so only the URL is built here.
 export const voicePreviewUrl = (provider, model, voice) =>
-  `${API_BASE}/api/voices/preview?` +
+  "/api/voices/preview?" +
   new URLSearchParams({ provider, model: model || "", voice: voice || "" });
-export const adminHeaders = () =>
-  adminToken() ? { "X-Arya-Admin-Token": adminToken() } : {};
 // Fetch a site and insert or replace the business-context block in the
 // given prompt (empty url removes it). Returns {ok, url, text, instructions}.
 export const websiteContext = (url, instructions) =>
@@ -105,13 +120,16 @@ export const websiteContext = (url, instructions) =>
     body: JSON.stringify({ url, instructions }),
   });
 
-export const startConversation = () =>
+// The agent is named, so a second tab that opened another agent in the
+// meantime does not change who answers in this one.
+export const startConversation = (agentId) =>
   req("/api/conversations", {
     method: "POST",
-    body: JSON.stringify({ user_id: userId() }),
+    body: JSON.stringify({ user_id: userId(), agent_id: agentId }),
   });
-export const endConversation = (id) =>
-  req(`/api/conversations/${id}/end`, { method: "POST" });
+// `keepalive` lets the request outlive the page: used when the tab closes.
+export const endConversation = (id, { keepalive = false } = {}) =>
+  req(`/api/conversations/${id}/end`, { method: "POST", keepalive });
 export const deleteConversation = (id) =>
   req(`/api/conversations/${id}`, { method: "DELETE" });
 export const getConversations = () => req("/api/conversations");

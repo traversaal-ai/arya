@@ -13,10 +13,11 @@ with the only write the database allows.
 - The shop database exists and is fresh: `./scripts/seed_demo_shop.sh`.
   It prints the connection string. In Supabase, run the schema part of
   `seed.sql` instead (see README).
-- The agent (made from "Order & Returns Agent") has the shop attached on
-  Options, Connectors. The card says the order tools stay on and use it.
+- The agent (made from "Order & Returns Agent") has the shop attached
+  under Edit agent, Advanced settings, Connectors. The card says the order tools stay on and use it.
   Preview reads "Order tools, live · <connection name>".
-- `policy.md` is uploaded in the agent's Knowledge section. Preview shows
+- `policy.md` is uploaded under Edit agent, Advanced settings, Knowledge
+  base (RAG). Preview shows
   Documents (RAG) on.
 - The tunnel is running and the webhook is verified in Meta. Send a "Hi"
   from your own phone and get an answer. Do this the day before AND an
@@ -102,7 +103,7 @@ docker compose exec postgres psql "postgresql://shop_agent:PASSWORD@localhost:54
   with the connection's name, and lists "Find orders by phone on
   WhatsApp, or by email".
 
-- **History**, after the run: the whole conversation, with `[photo]` and
+- **Conversations**, after the run: the whole conversation, with `[photo]` and
   `[voice note]` markers on the user's turns.
 
 ## 5. When something goes wrong
@@ -113,7 +114,7 @@ docker compose exec postgres psql "postgresql://shop_agent:PASSWORD@localhost:54
 | Bridge log says "webhook signature rejected" | The channel's app secret is not the app's the token belongs to | Disconnect and Connect the channel with the right secret. |
 | "The order system is not responding" | The database was unreachable for that call | It retries once by itself; check the connection card says Connected and press TEST. |
 | Answered, but asked for the email | The order lookup was not called first | The shared chat rules and the ORDERS line in the prompt push it; check the prompt still has the ORDERS line. |
-| Policy questions get "I do not have that detail" | The document is not uploaded, or the first turn after a rebuild timed out | Knowledge section shows `policy.md`; ask again. |
+| Policy questions get "I do not have that detail" | The document is not uploaded, or the first turn after a rebuild timed out | Knowledge base (RAG) under Advanced settings lists `policy.md`; ask again. |
 | Messages from a new phone are ignored | Not a registered test recipient | Meta app, WhatsApp, API Setup, add the number. |
 | The agent suddenly answers a message from yesterday | Meta re-delivered a message it could not deliver while the tunnel or the bridge was down | Nothing since the fix: a message older than 30 minutes is recorded as ignored and not answered. Check `channel_events` for status `ignored`. |
 
@@ -129,7 +130,7 @@ In Supabase, the same statement in the SQL Editor.
 
 Full reset, only if the data has been changed in other ways. This drops
 and recreates the whole shop database and prints a new password, which
-then has to be pasted into the connection on Options:
+then has to be pasted into the connection under Connectors:
 
 ```
 ./scripts/seed_demo_shop.sh

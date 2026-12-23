@@ -21,6 +21,7 @@ import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import CopyField from "../components/CopyField.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
 import InfoIcon from "../components/InfoIcon.jsx";
+import Spinner from "../components/Spinner.jsx";
 
 function fmtWhen(iso) {
   if (!iso) return "never";
@@ -121,10 +122,14 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
   // engine currently stores for this agent (best-effort: not published
   // there yet = leave the field as typed).
   useEffect(() => {
-    if (!selEngine) return;
+    if (!selEngine) return undefined;
+    // A slow answer for the engine picked first must not fill in the list
+    // for the one picked after it.
+    let current = true;
     engineGetDeployment(selEngine, agentId)
-      .then((d) => setPushOrigins((d.allowed_origins || []).join(", ")))
+      .then((d) => current && setPushOrigins((d.allowed_origins || []).join(", ")))
       .catch(() => {});
+    return () => { current = false; };
   }, [selEngine, agentId]);
 
   useEffect(() => {
@@ -171,8 +176,8 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
       setOrigins((d.allowed_origins || []).join(", "));
       setSaved(
         d.allowed_origins.length
-          ? `Saved: ${d.allowed_origins.length} website(s) may embed this agent.`
-          : "Saved: no allowlist, so ANY site can embed this key (dev only)."
+          ? `Saved: ${d.allowed_origins.length} website${d.allowed_origins.length === 1 ? "" : "s"} can use this agent.`
+          : "Saved. The list is empty, so no website can show this agent yet. The share link still works. Add your website before going live."
       );
     });
 
@@ -207,8 +212,8 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
     run(async () => {
       // The allowlist rides the push: it only matters ON the engine. The
       // field's current value is what the engine ends up with (empty =
-      // any site, dev only) — explicit beats silently keeping stale
-      // domains.
+      // the share link and local test pages only) — explicit beats
+      // silently keeping stale domains.
       const body = {
         include_docs: true,
         allowed_origins: pushOrigins
@@ -243,27 +248,36 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
       </h1>
       <p className="sub">
         {remoteMode
-          ? `Managing this agent's live deployment on ${engine.name}: its key, limits, and allowed websites.`
-          : "Put this agent on a website: a share link for anyone, a one-line snippet for your site."}
+          ? `Managing this agent on ${engine.name}: its key, limits, and allowed websites.`
+          : isLocal
+            ? "Try the agent on this computer first, then deploy it to an engine to get a link and website code for your customers."
+            : "Share the agent with a link, or add it to your website with a short piece of code."}
       </p>
 
       {err && <ErrorNote message={err} onRetry={load} />}
+      {!dep && !notPublished && !err && <Spinner />}
+
+      {(dep?.warnings || []).map((w) => (
+        <div className="note warn" role="alert" key={w} style={{ marginBottom: 18 }}>
+          {w}
+        </div>
+      ))}
 
       {notPublished && (
         <div className="note" style={{ marginBottom: 18 }}>
           {remoteMode ? (
             <>
               <b>This agent isn't published on {engine.name}.</b> Open it
-              from your local builder and push it to this engine; publishing
-              happens as part of the push.
+              from your local builder and deploy it to this engine; that
+              publishes it here.
             </>
           ) : (
             <>
               {/* Not "yet": this same card is what you land on right after
                   Unpublish, where "yet" would read as a lie. */}
-              <b>This agent isn't published.</b> Publishing mints a
-              restricted public key (pk_…) that can only start conversations with
-              this agent.
+              <b>This agent isn't published.</b> Publishing gives you a link
+              and a piece of website code that start conversations with this
+              agent and nothing else.
               <div className="btn-row" style={{ marginTop: 12 }}>
                 <button className="btn" onClick={doPublish} disabled={busy}>
                   {busy ? "Publishing…" : "Publish this agent"}
@@ -276,9 +290,10 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
 
       {isLocal && !remote && (
         <div className="note warn" style={{ marginBottom: 18 }}>
-          <b>This builder is running locally</b>, so a snippet pointing at
-          localhost won't work on a real website. Deploy an engine, then
-          push this agent to it below; the working snippet renders here.
+          <b>This builder runs on your computer</b>, so your customers can't
+          reach it. To go live, set up an engine (an online server for your
+          agents) and deploy this agent to it below. The link and website code
+          for your customers then appear on this page.
           <div className="sum" style={{ marginTop: 10, marginBottom: 0 }}>
             <a className="chip chip-btn" href="#/docs/deployment">
               Read the engine setup guide
@@ -293,7 +308,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
             <>
               <h2 className="section-h">
                 Usage & limits
-                <InfoIcon>
+                <InfoIcon label="About usage and limits">
                   Live traffic on this agent's key, against the limits that
                   cap it:
                   <ol>
@@ -306,8 +321,8 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     <li><b>Max call</b>: a single call is cut off after
                       this long.</li>
                   </ol>
-                  These limits are what protect your provider spend if the
-                  key is copied; the server checks them before every call.
+                  These limits protect your spending if someone copies the
+                  key. The server checks them before every call.
                 </InfoIcon>
               </h2>
               <div className="sum">
@@ -331,7 +346,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                 )}
                 <span className="chip">
                   Sources under answers <b>{dep.show_sources ? "On" : "Off"}</b>
-                  <InfoIcon>
+                  <InfoIcon label="About sources under answers">
                     When on, visitors can expand "Sources" under an answer
                     to see the pages the agent searched. The single link
                     the agent gives is always shown. Turn off for a site
@@ -366,11 +381,11 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     <div>
                       <label className="label" htmlFor="cap-c">
                         Max simultaneous calls{" "}
-                        <InfoIcon>
+                        <InfoIcon label="About simultaneous calls">
                           How many visitors can be on a call at the same
                           moment. When full, the next visitor is refused
                           with a busy message until a call ends. Refused
-                          attempts show in the chips above and on Insights.
+                          attempts show above and on the Dashboard.
                         </InfoIcon>
                       </label>
                       <input
@@ -386,7 +401,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     <div>
                       <label className="label" htmlFor="cap-d">
                         Max calls per day{" "}
-                        <InfoIcon>
+                        <InfoIcon label="About calls per day">
                           Total calls allowed per calendar day. The count
                           resets at the server's midnight, not 24 hours
                           after each call. When the day's quota is used up,
@@ -406,11 +421,11 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     <div>
                       <label className="label" htmlFor="cap-m">
                         Max minutes per call{" "}
-                        <InfoIcon>
+                        <InfoIcon label="About minutes per call">
                           At this point the agent politely says goodbye and
                           ends the call; audio is never cut mid-sentence.
                           Such calls show as "hit the time limit" on
-                          Insights.
+                          the Dashboard.
                         </InfoIcon>
                       </label>
                       <input
@@ -425,13 +440,12 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     </div>
                   </div>
                   <div className="hint">
-                    Every call a visitor starts runs on your provider keys;
-                    these limits are the spend ceiling. Keep them as low as
-                    real traffic allows, and never raise them while the
-                    website allowlist below is empty. They apply to visitor
-                    calls only: your own test calls in the builder are never
-                    limited and never counted. Rapid-fire call attempts are
-                    also slowed automatically, separate from these caps.
+                    Every call a visitor starts is billed to your provider
+                    account, and these limits are the most it can cost. Keep
+                    them as low as real traffic allows, and add your allowed
+                    websites before you raise them. Your own test calls in the
+                    builder are not limited or counted. Repeated rapid call
+                    attempts are also slowed automatically.
                   </div>
                   <div className="btn-row" style={{ marginTop: 10 }}>
                     <button className="btn ghost slim" onClick={saveCaps} disabled={busy}>
@@ -451,13 +465,20 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                only works inside the snippet, against this machine), so
                show the actionable artifact instead. */
             <>
-              <h2 className="section-h">Test locally</h2>
+              <h2 className="section-h">Try it on this computer</h2>
               <CopyField
-                label="Paste before </body> in any local test page"
-                value={dep.snippet}
-                multiline
-                hint="Try the widget on a local site before going live: serve a page on this machine (e.g. Live Server), paste this snippet, and the bubble appears. It works only on this machine; pushing to an engine below mints the real snippet for customer websites."
+                label="Test link"
+                value={dep.share_url}
+                hint="Opens the agent the way a visitor sees it. The link works on this computer only."
               />
+              <div style={{ marginTop: 16 }}>
+                <CopyField
+                  label="Test code for a web page on this computer"
+                  value={dep.snippet}
+                  multiline
+                  hint="Paste it just before </body> in a test page to see the chat button. It works on this computer only. The code for your real website appears here after you deploy to an engine."
+                />
+              </div>
             </>
           ) : remoteMode ? null : (
             /* Builder running ON an engine shows its own key; remote mode
@@ -468,10 +489,10 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
             <>
               <h2 className="section-h">Public key</h2>
               <CopyField
-                label="Identifies this agent to the widget"
+                label="Tells your website which agent to open"
                 value={dep.public_key}
                 display={dep.public_key_masked}
-                hint="Public by design; it ships in your page source. What protects it is the website allowlist and the caps below, so keep those tight."
+                hint="This key is meant to be visible in your web page. The allowed websites and the limits on this page protect it, so keep both up to date."
               />
             </>
           )}
@@ -523,7 +544,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
               )}
               <div className="field">
                 <label className="label" htmlFor="pub-worigins">
-                  Websites allowed to embed (applied on the engine)
+                  Websites allowed to use this agent
                 </label>
                 <input
                   id="pub-worigins"
@@ -533,9 +554,10 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                   onChange={(e) => setPushOrigins(e.target.value)}
                 />
                 <div className="hint">
-                  Scheme and host only. Leave empty to allow any site (dev
-                  only). Re-push anytime to change this; the key stays the
-                  same.
+                  Full website addresses starting with https://, separated by
+                  commas. If you leave this empty, no website can show the
+                  agent; only the share link works. To change the list later,
+                  deploy again; the key stays the same.
                 </div>
               </div>
               <button
@@ -558,9 +580,9 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
             <div style={{ marginTop: 24 }}>
               {remote && (
                 <div className="note warn" role="alert" style={{ marginBottom: 14 }}>
-                  <b>Copy your share link and snippet now.</b> They aren't
-                  stored on this screen: if you press Back or leave, they
-                  won't be shown again until you push again.
+                  <b>Copy your share link and website code now.</b> If you
+                  leave this screen, you will need to deploy again to see
+                  them.
                 </div>
               )}
               <h2 className="section-h">Share link</h2>
@@ -568,8 +590,8 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                 label="Anyone with this link can talk to the agent"
                 value={engineDep.share_url}
               />
-              <h2 className="section-h">Embed on a website</h2>
-              <CopyField label="Paste before </body>" value={engineDep.snippet} multiline />
+              <h2 className="section-h">Add to your website</h2>
+              <CopyField label="Paste just before </body> in your web page" value={engineDep.snippet} multiline />
               {remote && (
                 // Echo what the engine actually stored so the push's
                 // allowlist visibly took effect.
@@ -582,7 +604,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                     ))
                   ) : (
                     <span className="chip dep-open">
-                      Any site can embed this key (dev only)
+                      No website added yet. Only the share link works
                     </span>
                   )}
                 </div>
@@ -600,7 +622,7 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
               <h2 className="section-h">Allowed websites</h2>
               <div className="field">
                 <label className="label" htmlFor="pub-orig">
-                  Comma-separated origins (empty = any site, dev only)
+                  Websites allowed to use this agent
                 </label>
                 <input
                   id="pub-orig"
@@ -613,12 +635,13 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
                   }}
                 />
                 <div className="hint">
-                  Scheme and host only, for example <code>https://acme.com</code>.
-                  This allowlist is what stops other sites using your key.
+                  Full website addresses starting with https://, separated by
+                  commas. Other websites are then refused. If the list is
+                  empty, only the share link works.
                 </div>
               </div>
               <button className="btn ghost slim" onClick={saveOrigins} disabled={busy}>
-                Whitelist domains
+                Save allowed websites
               </button>
               {saved && (
                 <p className="hint" role="status" style={{ marginTop: 8 }}>
@@ -661,18 +684,19 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
       {remoteMode && rotated && (
         <div style={{ marginTop: 24 }}>
           <div className="note warn" role="alert" style={{ marginBottom: 14 }}>
-            <b>Copy the new snippet now.</b> The old one is already dead, and
-            this screen won't show the new one again: leaving the page means
-            rotating once more to get a snippet you can paste.
+            <b>Copy the new website code now.</b> The old code has stopped
+            working, and this screen won't show the new code again. If you
+            leave without copying it, you will have to change the key once
+            more.
           </div>
           <h2 className="section-h">New share link</h2>
           <CopyField
             label="Anyone with this link can talk to the agent"
             value={rotated.share_url}
           />
-          <h2 className="section-h">New embed snippet</h2>
+          <h2 className="section-h">New website code</h2>
           <CopyField
-            label="Paste before </body> on every site using this agent"
+            label="Paste just before </body> on every website using this agent"
             value={rotated.snippet}
             multiline
           />
@@ -695,12 +719,15 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
         <button className="btn ghost" onClick={onDeployments} disabled={busy}>
           Deployments
         </button>
-        <button className="btn ghost" onClick={onChannels} disabled={busy}>
-          Channels
-        </button>
+        {/* Published, the WhatsApp section above has this button. */}
+        {!dep && (
+          <button className="btn ghost" onClick={onChannels} disabled={busy}>
+            Channels
+          </button>
+        )}
         {dep && (
           <button
-            className="btn danger push-end"
+            className="btn-link danger-link push-end"
             onClick={() => setRotateOpen(true)}
             disabled={busy}
           >
@@ -719,10 +746,10 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
         title={isLocal ? "Rotate the local test key?" : "Rotate the public key?"}
         body={
           isLocal
-            ? "This replaces the Test locally snippet above and nothing else. Live websites are unaffected: their key belongs to the engine, so rotate it from Deployments, pick that engine as the source, then Manage."
+            ? "This replaces the test link and test code above and nothing else. Live websites are not affected. To change their key, open Deployments, pick the engine as the source, then press Manage."
             : remoteMode
-              ? `Every site using the current snippet stops working immediately. The new snippet is shown once, here on this screen, so have somewhere ready to paste it before you rotate.`
-              : "Every site using the current snippet stops working immediately, so you'll need to paste the new snippet everywhere."
+              ? `The agent stops working on every website that uses the current code. The new code is shown once, on this screen, so be ready to copy it.`
+              : "The agent stops working on every website that uses the current code, until you paste the new code there."
         }
         confirmLabel="Rotate key"
         danger
@@ -752,12 +779,12 @@ export default function Publish({ agentId, onBack, onDeployments, onChannels, en
            instance you are looking at, so it has to be explicit. */
         body={
           remoteMode
-            ? `The agent stops answering on ${engine.name}: the share link goes dead and every site using the snippet stops working. Publishing again later mints a different key, so the old snippets stay dead.`
+            ? `The agent stops answering on ${engine.name}: the share link and the website code stop working. Publishing again later gives you a new link and new code; the old ones stay off.`
             : `It stops answering here${
                 engines.length > 0
                   ? ` and on: ${engines.map((e) => e.name).join(", ")}`
                   : ""
-              }. Share links go dead and every site using the snippet stops working. Publishing again later mints a different key, so the old snippets stay dead.`
+              }. Share links and website code stop working. Publishing again later gives you new ones; the old ones stay off.`
         }
         confirmLabel="Unpublish"
         danger

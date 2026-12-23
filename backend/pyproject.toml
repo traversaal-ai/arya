@@ -10,6 +10,7 @@ requires-python = ">=3.10, <3.13"
 
 dependencies = [
     "asyncpg>=0.31.0",
+    "cryptography>=43",
     "docling>=2.118.0",
     "fastapi>=0.141.1",
     "httpx>=0.27",
@@ -71,6 +72,8 @@ where = ["src"]
 "" = "src"
 
 [tool.pytest.ini_options]
+# src/test_calls.py is the scripted test calls, not a test file.
+testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 

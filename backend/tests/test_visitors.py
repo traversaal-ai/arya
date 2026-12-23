@@ -1,8 +1,8 @@
 """Visitor identity (signed widget tokens) and forgetting a person.
 
 Token and secret tests are pure. The purge test needs a database:
-ARYA_TEST_DSN, else DATABASE_URL (backend/.env.local, loaded when api is
-imported), skipped when neither answers. The public session tests drive
+ARYA_TEST_DSN, skipped when it is not set or does not answer. It writes
+rows, so it never falls back to DATABASE_URL. The public session tests drive
 the real route through FastAPI's TestClient with the deployment lookup,
 validation and the LiveKit room stubbed out, so what is under test is
 exactly the identity logic."""
@@ -75,6 +75,14 @@ def test_the_derived_secret_is_stable_without_the_env(monkeypatch):
     assert visitors.verify_token(DEP_A, tok) is None
 
 
+def test_odd_characters_are_refused_not_a_crash(secret, monkeypatch):
+    monkeypatch.setenv("ARYA_BRIDGE_TOKEN", "bridge-token")
+    assert not visitors.is_bridge_request("br\u00eddge")
+    rand = visitors.mint_token(DEP_A).split(".")[0]
+    assert visitors.verify_token(DEP_A, rand + "." + "\u00e9" * 24) is None
+    assert visitors.verify_token(DEP_A, rand + "." + "\ud800" * 24) is None
+
+
 def test_the_bridge_token_needs_a_value_on_both_sides(monkeypatch):
     monkeypatch.setenv("ARYA_BRIDGE_TOKEN", "bridge-1")
     assert visitors.is_bridge_request("bridge-1")
@@ -90,7 +98,7 @@ def test_the_bridge_token_needs_a_value_on_both_sides(monkeypatch):
 
 
 def _dsn() -> str | None:
-    return os.environ.get("ARYA_TEST_DSN") or os.environ.get("DATABASE_URL")
+    return os.environ.get("ARYA_TEST_DSN")
 
 
 async def _reachable(dsn: str) -> bool:
@@ -195,7 +203,7 @@ def session(monkeypatch):
     async def resolve(request):
         return dep
 
-    async def validate(cfg):
+    async def validate(cfg, *, text_only=False):
         return []
 
     async def start(*, agent_cfg, user_id, deployment, channel=None, external_user=None):
@@ -214,6 +222,7 @@ def session(monkeypatch):
         api.config, "load_saved_agent", lambda aid: {"id": aid, "name": "Test"}
     )
     monkeypatch.setattr(api._ip_limiter, "limit", 0)
+    monkeypatch.setattr(api._ip_hour_limiter, "limit", 0)
     monkeypatch.setattr(api._dep_limiter, "limit", 0)
     client = TestClient(api.app)
 
@@ -226,6 +235,12 @@ def session(monkeypatch):
         return r.json()
 
     return post, started
+
+
+def test_a_visitor_never_sees_the_owners_warnings(session, monkeypatch):
+    monkeypatch.setattr(api.config, "warnings", lambda *_a: 1 / 0)  # not even asked
+    post, _ = session
+    assert "warnings" not in post({})
 
 
 def test_a_new_visitor_gets_a_token_and_keeps_it(session):
@@ -268,6 +283,22 @@ def test_channel_fields_need_the_bridge_token(session):
     assert "visitor_token" not in out
 
 
+def test_only_the_bridge_may_skip_the_voice_check(session, monkeypatch):
+    post, _ = session
+    asked = []
+
+    async def validate(cfg, *, text_only=False):
+        asked.append(text_only)
+        return []
+
+    monkeypatch.setattr(api, "_validate_full", validate)
+    body = {"channel": "whatsapp", "external_user_id": "15551234567"}
+    post(body)
+    post(body, {"X-Arya-Bridge-Token": "bridge-token"})
+    post({})
+    assert asked == [False, True, False]
+
+
 # ─── editing and deleting one memory ─────────────────────────────────────────
 
 
@@ -275,7 +306,7 @@ def test_channel_fields_need_the_bridge_token(session):
 def mem0(monkeypatch):
     """The admin API with Mem0 faked: visitor v1 owns memories m1 and m2,
     anything else belongs to someone. Records what was changed."""
-    monkeypatch.delenv("ARYA_ADMIN_TOKEN", raising=False)
+    monkeypatch.setenv("ARYA_ADMIN_TOKEN", "test-admin")
     monkeypatch.setattr(api.config, "load_keys", lambda: {"mem0": "key"})
     calls = []
 
@@ -294,7 +325,7 @@ def mem0(monkeypatch):
     monkeypatch.setattr(api.memory, "list_for_user", listing)
     monkeypatch.setattr(api.memory, "delete_memory", delete)
     monkeypatch.setattr(api.memory, "update_memory", update)
-    return TestClient(api.app), calls
+    return TestClient(api.app, headers={"X-Arya-Admin-Token": "test-admin"}), calls
 
 
 def test_a_visitor_can_edit_and_delete_their_own_memory(mem0):

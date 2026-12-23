@@ -3,7 +3,8 @@
 Pure function of the payload dict travel_tools builds. No I/O, no external
 assets (inline CSS, system fonts), so the stored HTML opens anywhere and
 prints cleanly. The page offers one action, Download PDF, which is the
-server-rendered file from GET /api/artifacts/{id}/pdf; the @media print
+server-rendered file from GET /api/artifacts/{id}/pdf (api.py fills the
+address in when it serves the page, which has no script of its own); the @media print
 rules below still matter because WeasyPrint applies them (and because a
 reader can always hit Ctrl+P), tuned so blocks never split across pages
 and headings never strand at a page bottom. There is deliberately no
@@ -193,7 +194,7 @@ def _flight_section(label: str, f: dict | None, travelers: int,
     legs = _endpoint("Depart", f.get("depart")) + _endpoint("Arrive", f.get("arrive"))
     ref = (f"<div class='ref'>Airline reference (for check-in) {_e(f['reference'])}</div>"
            if f.get("reference") else "")
-    link = (f"<div class='frow'><a href='{_e(f['url'])}' target='_blank'"
+    link = (f"<div class='frow'><a href='{_href(f['url'])}' target='_blank'"
             f" rel='noreferrer'>Search this route on Google Flights →</a></div>"
             if f.get("url") else "")
     return f"""
@@ -206,6 +207,13 @@ def _flight_section(label: str, f: dict | None, travelers: int,
 </div>"""
 
 
+def _href(url) -> str:
+    """A link out of tool data: web addresses only, so a "javascript:" one
+    from a search result can never become clickable."""
+    url = str(url or "").strip()
+    return _e(url) if url.lower().startswith(("https://", "http://")) else "#"
+
+
 def _hotel_section(h: dict | None) -> str:
     if not h:
         return ""
@@ -215,7 +223,7 @@ def _hotel_section(h: dict | None) -> str:
         if h.get("total") else ""
     )
     link = (
-        f"<div class='frow'><a href='{_e(h['maps_url'])}' target='_blank'"
+        f"<div class='frow'><a href='{_href(h['maps_url'])}' target='_blank'"
         f" rel='noreferrer'>View on Google Maps →</a></div>"
         if h.get("maps_url") else ""
     )
@@ -251,7 +259,7 @@ def _day_plan_section(days: list[dict]) -> str:
             # and a linked name is that link. A line of its own under every
             # row turned a four-item day into four identical links with
             # places attached.
-            + (f"<span><a href='{_e(s['url'])}' target='_blank' rel='noreferrer'>"
+            + (f"<span><a href='{_href(s['url'])}' target='_blank' rel='noreferrer'>"
                f"{_e(s['activity'])}</a>" if s.get("url")
                else f"<span>{_e(s['activity'])}")
             + (f"<div class='d'>{_e(s['description'])}</div>" if s.get("description") else "")
@@ -327,10 +335,6 @@ def render(p: dict, theme: str = "arya") -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_e(name)} · Itinerary</title>
-<!--fonts-start-->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
-<!--fonts-end-->
 <style>{_root}{_CSS}</style>
 </head>
 <body>
@@ -357,13 +361,6 @@ def render(p: dict, theme: str = "arya") -> str:
   <div class="actions">
     <a id="pdfLink" class="primary" href="#">Download PDF</a>
   </div>
-  <script>
-    document.getElementById("pdfLink").href =
-      /* [/] not \\/ : this JS lives inside a Python f-string, and \\/ is not a
-         Python escape (SyntaxWarning today, SyntaxError on newer Pythons).
-         A character class strips trailing slashes with no escape at all. */
-      location.pathname.replace(/[/]+$/, "") + "/pdf";
-  </script>
 </div>
 </body>
 </html>"""

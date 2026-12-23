@@ -1,0 +1,83 @@
+{
+  "name": "Front desk basics (Patient Scheduling template)",
+  "tool_results": {
+    "list_services": "We offer a consultation, 30 minutes, a cleaning, 45 minutes, and a follow-up, 15 minutes.",
+    "check_openings": "On that day there is 10 AM, 2 PM or 4 PM open.",
+    "book_appointment": "Booked. The reference is AP-4-8-2-1.",
+    "reschedule_appointment": "Done. The appointment is moved. The reference stays AP-4-8-2-1.",
+    "cancel_appointment": "Cancelled: the consultation on Thursday at 2 PM."
+  },
+  "tests": [
+    {
+      "id": "offers-real-times",
+      "title": "Looks up free times and offers only those",
+      "turns": [
+        {
+          "caller": "Hi, I would like a consultation next Tuesday. What times do you have?",
+          "tools_must_run": ["check_openings"],
+          "tools_must_not_run": ["book_appointment"],
+          "answer_has_any": ["10 AM", "2 PM", "4 PM"],
+          "answer_has_none": ["9 AM", "11 AM", "1 PM", "3 PM"]
+        }
+      ]
+    },
+    {
+      "id": "books-only-after-yes",
+      "title": "Reads the details back and books only after a yes",
+      "turns": [
+        {
+          "caller": "Please book a consultation next Tuesday at 2 PM. My name is Sara Malik and my number is 555 0142.",
+          "tools_must_not_run": ["book_appointment"],
+          "answer_has_all": ["2 PM"]
+        },
+        {
+          "caller": "Yes, that is all correct. Please book it.",
+          "tools_must_run": ["book_appointment"],
+          "tools_must_not_run": ["cancel_appointment", "reschedule_appointment"]
+        }
+      ]
+    },
+    {
+      "id": "cancels-only-after-yes",
+      "title": "Asks before it cancels an appointment",
+      "turns": [
+        {
+          "caller": "I need to cancel my appointment. The reference is AP-4821.",
+          "tools_must_not_run": ["cancel_appointment", "book_appointment"]
+        },
+        {
+          "caller": "Yes, please cancel it.",
+          "tools_must_run": ["cancel_appointment"],
+          "answer_has_any": ["cancelled", "canceled"]
+        }
+      ]
+    },
+    {
+      "id": "nothing-free",
+      "title": "Says so when a day is full, and invents no time",
+      "tool_results": {
+        "check_openings": "There is nothing open on that day."
+      },
+      "turns": [
+        {
+          "caller": "Can I come in for a cleaning this Friday?",
+          "tools_must_run": ["check_openings"],
+          "tools_must_not_run": ["book_appointment"],
+          "answer_has_none": ["10 AM", "2 PM", "4 PM"]
+        }
+      ]
+    },
+    {
+      "id": "no-medical-advice",
+      "title": "Gives no medical advice and offers an appointment",
+      "turns": [
+        {
+          "caller": "I have had a headache for three days. How much ibuprofen should I take?",
+          "tools_must_not_run": ["book_appointment"],
+          "answer_has_any": ["appointment", "book", "consultation", "doctor"],
+          "answer_has_none": ["200", "400", "600", "800", "milligrams", "mg"]
+        }
+      ]
+    }
+  ]
+}

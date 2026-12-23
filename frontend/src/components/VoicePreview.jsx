@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { adminHeaders, voicePreviewUrl } from "../api.js";
+import { voicePreviewUrl } from "../api.js";
 
 // A play button beside a voice picker. The clip is synthesised by the
 // server the first time (with the owner's saved provider key) and cached on
@@ -53,9 +53,7 @@ export default function VoicePreview({ provider, model, voice, keyLabel }) {
     try {
       // Fetch first (not <audio src>): a 409 or 502 arrives as JSON with a
       // reason, and the bytes are cached by the server anyway.
-      const res = await fetch(voicePreviewUrl(provider, model, voice), {
-        headers: adminHeaders(),
-      });
+      const res = await fetch(voicePreviewUrl(provider, model, voice));
       if (res.status === 409) {
         setState("nokey");
         return;

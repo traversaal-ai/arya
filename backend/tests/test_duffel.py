@@ -22,6 +22,13 @@ OUT, BACK = "2027-03-10", "2027-03-15"
 FAR = "2027-03-01T12:00:00Z"
 
 
+@pytest.fixture(autouse=True)
+def before_the_trip(freeze_now):
+    # The dates above are spoken back word for word ("Wednesday the 10th of
+    # March"), so the clock stays put rather than the dates moving.
+    freeze_now(duffel, "2026-12-01T12:00:00+00:00")
+
+
 def _seg(dep, arr, o, d, num, carrier=("Duffel Airways", "ZZ")):
     return {
         "departing_at": dep, "arriving_at": arr,
@@ -381,6 +388,20 @@ async def test_flight_details_and_find_and_cancel(fake):
     assert fake.orders[0]["cancelled_at"]
     again = await duffel.do_cancel_flight(KEY, CONV, "REF1", confirm=True)
     assert "already cancelled" in again["say"]
+
+
+async def test_a_reference_alone_cancels_nothing(fake):
+    """On another call the caller also has to know the booking email."""
+    trip = (await duffel.do_search_flights(KEY, CONV, "London", "Lisbon", OUT, BACK))["machine"]["trip_id"]
+    await duffel.do_book_flight(KEY, CONV, trip, 1, [TRAVELLER], "tony@example.com", "+442080160508")
+    later = "another-call"
+    for conv, email in ((later, ""), (later, "other@example.com"), ("none", "")):
+        out = await duffel.do_cancel_flight(KEY, conv, "REF1", confirm=True, email=email)
+        assert "not the email this booking was made with" in out["say"], out["say"]
+        assert "tony@example.com" not in str(out)
+    assert not fake.orders[0].get("cancelled_at")
+    out = await duffel.do_cancel_flight(KEY, later, "REF1", confirm=True, email="Tony@Example.com ")
+    assert out["machine"]["cancelled"] and fake.orders[0]["cancelled_at"]
 
 
 async def test_hotels_use_test_coordinates_and_only_balance_rates(fake):

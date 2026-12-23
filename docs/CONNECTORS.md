@@ -26,10 +26,32 @@ Five kinds ship today:
   HTTP or SSE), with an optional bearer token. This is also the slot for
   anything you build yourself.
 
+## Actions wait for the caller
+
+A tool that books, changes, cancels or sends never runs on the agent's first
+try. The first call changes nothing: the agent gets the details back, reads
+them out and asks. It runs when the caller has answered and the agent calls
+it again with the same details. The app enforces this, so a sentence hidden
+in a document, an email or a web page cannot make the agent act by itself.
+The app cannot tell a yes from a no; that is still the agent's judgement.
+`ARYA_CONFIRM_ACTIONS=0` in `.env` switches it off.
+
+Which tools wait: every tool except those the server marks as read only and
+those whose name starts by saying so (`get_`, `list_`, `search_`, `find_` and
+the like, after an app name if there is one). So `order_status` on your own
+server waits until you mark it with `readOnlyHint` and press **Test** on the
+connection, which is when Arya reads the marks. Connections saved before this
+existed need one press of **Test** for the same reason.
+
+The first call is the read-back, so the caller is asked once. If you write
+your own instructions, do not add "get a yes before you call the tool": a yes
+given before the first call does not count, because nothing ties it to that
+action, and the agent would have to ask again.
+
 ## Connections are shared, attachment is per agent
 
-You connect a system once (Options, Connectors section). That connection
-is then available to every agent. Each agent decides on its own Options
+You connect a system once (Edit agent, Advanced settings, Connectors). That
+connection is then available to every agent. Each agent decides on its own Edit agent
 screen whether to attach it and which of its tools it may call. Removing a
 connection that agents still use asks you to confirm and then detaches it
 from those agents.
@@ -71,7 +93,7 @@ apps through one connection, and does the vendor sign-in itself.
    `?user_id=...`.
 5. Copy your API key from **Settings, API keys**. That is a different page
    from the server.
-6. In Arya: Options, Advanced settings, Connectors, **Add Composio server**.
+6. In Arya: Edit agent, Advanced settings, Connectors, **Add Composio server**.
    Paste both, press **Test**, then tick the tools you want.
 
 Where a dedicated connector exists for the same job, such as Cal.com for
@@ -93,7 +115,7 @@ confirmation itself, so the agent only has to ask, offer and book.
    availability on it.
 3. In Cal.com go to **Settings, Developer, API keys** and create a key. It
    starts with `cal_`.
-4. In Arya: Options, Advanced settings, Connectors, **Connect Cal.com**.
+4. In Arya: Edit agent, Advanced settings, Connectors, **Connect Cal.com**.
    Name it and paste the key. Arya checks the key, names the account it
    reached, and warns if the account has no event types yet.
 5. Tick **Attach to this agent**. The read tools are pre-selected; also
@@ -123,7 +145,7 @@ up someone else's appointment by guessing an email address.
 
 ## Custom MCP server
 
-1. Options, Connectors, **Add server**.
+1. Edit agent, Advanced settings, Connectors, **Add server**.
 2. Name it, paste the server URL (most servers end in `/mcp`), and a
    bearer token if the server wants one.
 3. Save. Arya connects and lists the server's tools before storing
@@ -153,7 +175,7 @@ live rows instead of an uploaded document. Postgres only, for now.
      GRANT SELECT ON TABLES TO arya_readonly;
    ```
 
-2. Options, Connectors, **Add database**. Name it and paste the connection
+2. Edit agent, Advanced settings, Connectors, **Add database**. Name it and paste the connection
    string:
 
    ```
@@ -198,7 +220,7 @@ Databases other than Postgres are not supported yet.
 ## Google Calendar
 
 Everything happens in two places: [Google Cloud
-Console](https://console.cloud.google.com/) once, and the Options screen per
+Console](https://console.cloud.google.com/) once, and the Edit agent screen per
 agent. About ten minutes.
 
 **In Google Cloud Console**
@@ -230,20 +252,20 @@ agent. About ten minutes.
    `create_event` will not work.
 6. **Clients** (Google Auth Platform, Clients, Create client): type Web
    application, name `Arya`. Under Authorized redirect URIs add exactly the
-   URI shown on the Google Calendar card in Options. Locally that is
+   URI shown on the Google Calendar card in Edit agent. Locally that is
    `http://localhost:8000/api/connections/oauth/callback`; a public
    deployment uses `https://<your-domain>/api/connections/oauth/callback`
    and needs `PUBLIC_BASE_URL` set (Google requires HTTPS there). Create,
    then copy the Client ID and the Client secret (shown once).
 
-**In Arya (Options, Advanced settings, Connectors, Google Calendar card)**
+**In Arya (Edit agent, Advanced settings, Connectors, Google Calendar card)**
 
 7. Expand **OAuth app**. Paste the client id, Save; paste the client secret,
    Save. These are stored once and shared by every agent.
 8. Click **Connect Google Calendar** and choose the test-user account on
    Google's screen. On "Google hasn't verified this app" click Advanced,
    then "Go to Arya (unsafe)", then Allow; that is normal for a Testing-mode
-   app. You return to the same Options screen with the connection attached.
+   app. You return to the same Edit agent screen with the connection attached.
 9. Click **Test** once to load the tool list: list_calendars, list_events,
    get_event, suggest_time, create_event, update_event, delete_event,
    respond_to_event. Read tools are pre-ticked; tick `create_event` (marked
@@ -316,7 +338,7 @@ Database connector, specifically:
 - **the query took longer than 3 seconds and was stopped**: the agent asked
   for something too big. Index the column it filters on, or narrow the
   question.
-- Agents on a **public embed** get database tools only if you ticked "Allow
-  in public embed sessions" on the attachment. Think twice: a visitor could
-  ask about someone else's order. Prefer keeping the database owner-only and
-  exposing a narrower lookup instead.
+- Agents on a **public embed, share link or WhatsApp number** never get the
+  database tools, even with "Allow in public embed sessions" ticked: a free
+  query cannot tell one visitor's rows from another's. The shop order desk
+  still works there, because it only reads the identified customer's rows.

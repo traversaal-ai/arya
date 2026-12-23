@@ -1,6 +1,6 @@
 // The widget's ONLY backend surface: the public v1 API, same-origin.
-// Never imports src/api.js (admin client) and never honors ?api= — the
-// key in the iframe path is the sole credential.
+// Never imports src/api.js (admin client): the key in the iframe path is
+// the sole credential.
 
 const m = location.pathname.match(/\/embed\/(pk_[A-Za-z0-9_-]{8,})/);
 export const publicKey =

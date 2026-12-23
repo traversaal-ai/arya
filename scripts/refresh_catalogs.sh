@@ -26,17 +26,14 @@ if [ -f .env ]; then
   . ./.env
 fi
 BASE="${PUBLIC_BASE_URL:-http://localhost:8000}"
+: "${ARYA_ADMIN_TOKEN:?is not in .env, run ./scripts/init.sh first}"
 
 # Every top-level key in backend/src/catalog.py's SEEDS dict. Keep this
 # list in sync if a new catalog is ever added there.
 CATALOGS="openai_models openai_defaults groq_defaults gemini_defaults gemini_models local_defaults local_backends search_providers prompt_blocks rag_tuning industries embedding_profiles tool_catalog connectors"
 
 for name in $CATALOGS; do
-  if [ -n "${ARYA_ADMIN_TOKEN:-}" ]; then
-    out=$(curl -s -X POST "$BASE/api/catalogs/$name/reset" -H "X-Arya-Admin-Token: $ARYA_ADMIN_TOKEN")
-  else
-    out=$(curl -s -X POST "$BASE/api/catalogs/$name/reset")
-  fi
+  out=$(curl -s -X POST "$BASE/api/catalogs/$name/reset" -H "X-Arya-Admin-Token: $ARYA_ADMIN_TOKEN")
   printf '%s <- %s\n' "$(printf '%s' "$out" | cut -c1-80)" "$name"
 done
 

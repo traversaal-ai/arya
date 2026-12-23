@@ -7,10 +7,13 @@
 
    role="alert" so it's announced when it appears: these mount in response
    to a user action whose result is otherwise invisible to a screen reader.
+   `details` is the technical step, folded away: most readers cannot act on
+   it, and the person they ask for help can.
    `className` lets a caller add a spacing utility (e.g. "mb-4") instead of
    an inline margin. */
 export default function ErrorNote({
   message,
+  details,
   onRetry,
   retryLabel = "Try again",
   busy = false,
@@ -20,7 +23,15 @@ export default function ErrorNote({
   if (!message) return null;
   return (
     <div className={`note warn note-row ${className}`.trim()} role="alert" style={style}>
-      <span className="note-text">{message}</span>
+      <div className="note-text">
+        {message}
+        {details && (
+          <details className="note-more">
+            <summary>Details</summary>
+            {details}
+          </details>
+        )}
+      </div>
       {onRetry && (
         <button
           type="button"

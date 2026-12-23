@@ -61,7 +61,7 @@
   },
   "rag": {
     "enabled": false,
-    "embedding_profile": "nomic",
+    "embedding_profile": "openai",
     "ocr": "auto",
     "allowed_formats": [
       ".pdf",
@@ -71,7 +71,7 @@
     ],
     "top_k": 5,
     "query_context_turns": 1,
-    "min_score": 0.55,
+    "min_score": null,
     "timeout_s": 2.0
   },
   "greeting": "Thanks for calling {business_name}! Would you like to make a reservation, or do you have a question about the menu?",

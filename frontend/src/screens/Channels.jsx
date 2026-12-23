@@ -6,6 +6,7 @@ import {
 } from "../api.js";
 import ChannelsCard from "../components/ChannelsCard.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
+import Spinner from "../components/Spinner.jsx";
 
 /* Every place one agent answers on WhatsApp, one card each.
 
@@ -63,19 +64,20 @@ export default function Channels({ agentId, agentName, onBack, onPublish }) {
       <p className="sub">
         Where {agentName || "this agent"} answers on WhatsApp. A number
         belongs to one place: the builder you are using, or an engine the
-        agent has been pushed to.
+        agent has been deployed to.{" "}
+        <a href="#/docs/channels">Read the WhatsApp setup guide</a>
       </p>
 
       {err && <ErrorNote message={err} onRetry={load} />}
-      {local === null && !err && <div className="spin" />}
+      {local === null && !err && <Spinner />}
 
       {local === "none" && (
         <div className="note" style={{ marginBottom: 18 }}>
-          <b>This agent isn't published here.</b> A WhatsApp number hangs
-          off a published agent, so publish it first.
+          <b>This agent isn't published here.</b> A WhatsApp number
+          needs a published agent, so publish it first.
           <div className="btn-row" style={{ marginTop: 12 }}>
             <button className="btn ghost slim" onClick={onPublish}>
-              Open Publish
+              Open Publish & deploy
             </button>
           </div>
         </div>
@@ -109,8 +111,8 @@ export default function Channels({ agentId, agentName, onBack, onPublish }) {
               />
             ) : (
               <div className="note" key={engine.id} style={{ marginTop: 14 }}>
-                <b>{engine.name}</b>: this agent isn't published there. Push it
-                from Publish, then its number can be connected here.
+                <b>{engine.name}</b>: this agent isn't published there. Deploy it
+                from Publish & deploy, then its number can be connected here.
               </div>
             )
           )}

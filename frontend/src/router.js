@@ -27,6 +27,7 @@ const PATHS = {
   deployments: "/deployments",
   docs: "/docs/deployment",
   docsConnectors: "/docs/connectors",
+  docsChannels: "/docs/channels",
 };
 
 const SCREEN_FOR_PATH = Object.fromEntries(
@@ -51,6 +52,7 @@ export const SCREEN_TITLES = {
   deployments: "Deployments",
   docs: "Deploying an engine",
   docsConnectors: "Connecting external tools",
+  docsChannels: "Answering on WhatsApp",
 };
 
 // Screens that cannot render without a config in flight. Landing on one
@@ -168,4 +170,33 @@ export function storePublishFor(value) {
   } catch {
     /* convenience only */
   }
+}
+
+/* The Settings screen's own state: how it was reached ("create" or
+   "preview"), and the edits made so far, which reach cfg only on Continue
+   or Update. Both used to live in memory, so a refresh turned Update into
+   Continue and dropped the edits. The draft is tied to one agent id.
+   Typed API keys are never part of it. */
+
+const OPT_KEY = "arya_options";
+
+export function loadOptions() {
+  try {
+    return JSON.parse(sessionStorage.getItem(OPT_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+export function storeOptions(patch) {
+  try {
+    sessionStorage.setItem(OPT_KEY, JSON.stringify({ ...loadOptions(), ...patch }));
+  } catch {
+    /* convenience only */
+  }
+}
+
+export function loadOptionsDraft(agentId) {
+  const { draft } = loadOptions();
+  return draft && draft.id === agentId ? draft : null;
 }

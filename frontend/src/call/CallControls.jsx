@@ -24,6 +24,12 @@ export const STATE_ANNOUNCE = {
   speaking: "Agent is speaking",
 };
 
+// How long to wait before saying the call did not connect. An agent that has
+// joined but is still loading gets longer: models that run on this server can
+// take a while on the first call.
+export const NO_AGENT_MS = 30000;
+export const AGENT_LOADING_MS = 90000;
+
 export const PHONE_PATH =
   "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.08 4.18 2 2 0 0 1 4.06 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z";
 
@@ -87,7 +93,11 @@ export function MicToggle({ big = true }) {
     <button
       type="button"
       className={(isMicrophoneEnabled ? "icon-btn" : "icon-btn muted") + size}
-      onClick={() => localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled)}
+      onClick={() =>
+        // A refusal is shown by MicNotice, which reads the participant's
+        // last microphone error; here it only must not go unhandled.
+        localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled).catch(() => {})
+      }
       aria-label={label}
       aria-pressed={!isMicrophoneEnabled}
       title={label}

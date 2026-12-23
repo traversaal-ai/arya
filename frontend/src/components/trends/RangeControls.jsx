@@ -59,10 +59,10 @@ export default function RangeControls({ range, onRange, bucket, onBucket }) {
         ))}
       </div>
       <div className="range-step" role="group" aria-label="Shift the window">
-        <button type="button" className="icon-btn" title="Previous period" onClick={() => onRange(shift(range, -1))}>
+        <button type="button" className="icon-btn" title="Previous period" aria-label="Previous period" onClick={() => onRange(shift(range, -1))}>
           ‹
         </button>
-        <button type="button" className="icon-btn" title="Next period" disabled={future} onClick={() => onRange(shift(range, 1))}>
+        <button type="button" className="icon-btn" title="Next period" aria-label="Next period" disabled={future} onClick={() => onRange(shift(range, 1))}>
           ›
         </button>
       </div>

@@ -18,11 +18,14 @@ import ConvDetail, {
   evalScore,
   scoreClass,
 } from "../components/ConvDetail.jsx";
+import { agentLabel } from "../agentNames.js";
 import ErrorNote from "../components/ErrorNote.jsx";
 import InfoIcon from "../components/InfoIcon.jsx";
 import RangeControls from "../components/trends/RangeControls.jsx";
 import { ErrorsStat } from "../components/trends/SignalsRow.jsx";
 import Trends, { tabsWithData } from "../components/trends/Trends.jsx";
+import Spinner from "../components/Spinner.jsx";
+import { fmtDays } from "../fmtDays.js";
 
 // What a chart click narrowed the Conversations table to, in words.
 const TAG_LABEL = {
@@ -104,7 +107,7 @@ function Stat({ label, info, value, sub, children }) {
     <div className="stat">
       <div className="stat-label">
         {label}
-        {info && <InfoIcon>{info}</InfoIcon>}
+        {info && <InfoIcon label={`About ${label}`}>{info}</InfoIcon>}
       </div>
       <div className="stat-num">{value}</div>
       {sub && <div className="stat-sub">{sub}</div>}
@@ -157,7 +160,7 @@ function BarsCard({ label, info, rows }) {
     <div className="stat">
       <div className="stat-label">
         {label}
-        {info && <InfoIcon>{info}</InfoIcon>}
+        {info && <InfoIcon label={`About ${label}`}>{info}</InfoIcon>}
       </div>
       <div className="end-bars">
         {rows.map((r) => (
@@ -187,6 +190,7 @@ const ENDING_ORDER = [
   "inactivity",
   "time_limit",
   "connection_lost",
+  "error",
   "unknown",
 ];
 
@@ -200,8 +204,11 @@ function localDay(offsetDays = 0) {
 export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
   const [agents, setAgents] = useState([]);
   // Arriving with an agent in context (e.g. from its call window) starts
-  // filtered to that agent — its numbers, not everything's.
-  const [agentId, setAgentId] = useState(initialAgentId);
+  // filtered to that agent — its numbers, not everything's. Only once it is
+  // known to be saved: an agent still being built has no numbers, and
+  // filtering on it showed an empty dashboard under the label "All agents".
+  const [agentId, setAgentId] = useState("");
+  const [ready, setReady] = useState(!initialAgentId);
   // Inclusive local-day range; same day twice = just that day. The
   // browser's timezone offset rides with the request so the server maps
   // these to its UTC storage correctly.
@@ -235,28 +242,36 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
 
   useEffect(() => {
     getAgents()
-      .then((list) => setAgents(list || []))
-      .catch(() => {}); // the filter degrades to "All agents" only
+      .then((list) => {
+        setAgents(list || []);
+        if ((list || []).some((a) => a.id === initialAgentId)) {
+          setAgentId(initialAgentId);
+        }
+      })
+      .catch(() => {}) // the filter degrades to "All agents" only
+      .finally(() => setReady(true));
     // Agent ids survive a push unchanged, so the same agent filter works
     // against an engine too.
     listEngines().then(setEngines).catch(() => {});
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(() => {
+    if (!ready) return;
     setErr("");
     setData(null);
     (source
       ? engineInsights(source, agentId, range)
       : getInsights(agentId, range))
       .then(setData)
-      .catch((e) => setErr(`Couldn't load insights: ${e.message}`));
-  }, [agentId, range, source]);
+      .catch((e) => setErr(`Couldn't load the dashboard: ${e.message}`));
+  }, [agentId, range, source, ready]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   const loadTrends = useCallback(() => {
+    if (!ready) return undefined;
     setTrendErr("");
     setTrend(null);
     setBreakdown(null);
@@ -279,13 +294,30 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
     return () => {
       live = false;
     };
-  }, [agentId, range, source, bucket]);
+  }, [agentId, range, source, bucket, ready]);
 
   useEffect(() => loadTrends(), [loadTrends]);
 
   function selectTab(k) {
     setTab(k);
     writeTab(k);
+  }
+
+  // The keyboard pattern for tabs: one Tab stop for the strip, arrows (and
+  // Home/End) to move along it.
+  function onTabKey(e) {
+    const keys = visibleTabs.map(([k]) => k);
+    const at = keys.indexOf(tabOn);
+    const to = {
+      ArrowRight: (at + 1) % keys.length,
+      ArrowLeft: (at - 1 + keys.length) % keys.length,
+      Home: 0,
+      End: keys.length - 1,
+    }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    selectTab(keys[to]);
+    document.getElementById(`ins-tab-${keys[to]}`)?.focus();
   }
 
   // Chart click: open the Conversations tab narrowed to the calls in that
@@ -379,7 +411,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
       <Stat
         key="refusals"
         label="Turned away"
-        info={`Visitors who tried to call and were refused. "All lines busy" and "daily limit" mean your caps on Share and embed were full; raise them if this keeps happening. "Too many attempts" is the abuse guard slowing down a single source of rapid-fire attempts.`}
+        info={`Visitors who tried to call and were refused. "All lines busy" and "daily limit" mean the limits you set on Publish & deploy were reached; raise them if this keeps happening. "Too many attempts" is the abuse guard slowing down a single source of rapid-fire attempts.`}
         value={data.refusals.total}
         sub={
           [
@@ -410,9 +442,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             label="Calls"
             value={data.calls + (data.capped ? "+" : "")}
             sub={
-              (range.start === range.end
-                ? range.start
-                : `${range.start} to ${range.end}`) +
+              fmtDays(range.start, range.end) +
               // Greeting-only and one-word calls, so a flat average is
               // not read as a quiet agent. Counted from the series.
               (trend && trend.series.non_engaged.some((n) => n > 0)
@@ -438,7 +468,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             <BarsCard
               key="endings"
               label="How calls end"
-              info="Caller ended: pressed End or closed the tab. Ended after silence: nobody spoke for 3 minutes. Hit the time limit: reached the maximum call length. Connection lost: dropped without a goodbye. Unknown: nothing was recorded (older calls, server restarts)."
+              info="Caller ended: pressed End or closed the tab. Ended after silence: nobody spoke for the time set in Edit agent (3 minutes unless you changed it). Hit the time limit: reached the maximum call length. Connection lost: dropped without a goodbye. Ended by an error: a voice, model or speech service failed and the agent had to stop. Unknown: nothing was recorded (older calls, server restarts)."
               rows={endings.map(([k, n]) => ({ key: k, name: endingLabel(k), value: n, text: n }))}
             />
           );
@@ -562,6 +592,10 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             key={k}
             type="button"
             role="tab"
+            id={`ins-tab-${k}`}
+            aria-controls="ins-panel"
+            tabIndex={tabOn === k ? 0 : -1}
+            onKeyDown={onTabKey}
             className={`ins-tab${tabOn === k ? " on" : ""}`}
             aria-selected={tabOn === k}
             onClick={() => selectTab(k)}
@@ -574,6 +608,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
       <div className="ins-filters">
         {engines.length > 0 && (
           <>
+            <span className="ins-f">
             <label className="label" htmlFor={sourceSelId}>
               Source
             </label>
@@ -590,8 +625,10 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
                 </option>
               ))}
             </select>
+            </span>
           </>
         )}
+        <span className="ins-f">
         <label className="label" htmlFor={agentSelId}>
           Agent
         </label>
@@ -604,10 +641,12 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
           <option value="">All agents</option>
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
-              {a.name}
+              {agentLabel(a, agents)}
             </option>
           ))}
         </select>
+        </span>
+        <span className="ins-f">
         <label className="label" htmlFor={daysSelId}>
           From
         </label>
@@ -621,6 +660,8 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             e.target.value && setRange((r) => ({ ...r, start: e.target.value }))
           }
         />
+        </span>
+        <span className="ins-f">
         <label className="label" htmlFor={endSelId}>
           To
         </label>
@@ -634,6 +675,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             e.target.value && setRange((r) => ({ ...r, end: e.target.value }))
           }
         />
+        </span>
       </div>
       <RangeControls
         range={range}
@@ -642,8 +684,9 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
         onBucket={setBucket}
       />
 
+      <div id="ins-panel" role="tabpanel" aria-labelledby={`ins-tab-${tabOn}`}>
       {err && <ErrorNote message={err} onRetry={load} />}
-      {!data && !err && <div className="spin" />}
+      {!data && !err && <Spinner />}
 
       {data && data.calls === 0 && (
         <div className="note">
@@ -663,7 +706,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
               {source ? " The engine may need an update (git pull, then rebuild)." : ""}
             </p>
           )}
-          {!trend && !trendErr && <div className="spin" />}
+          {!trend && !trendErr && <Spinner />}
           <Trends tab={tabOn} data={trend} breakdown={breakdown} onPick={pickBucket} />
         </>
       )}
@@ -710,13 +753,19 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
                 <span role="columnheader">Quality</span>
               </div>
               {visibleConvs.map((c) => (
-                <button
-                  className="itable-row"
-                  role="row"
-                  key={c.id}
-                  onClick={() => setSelected(c)}
-                >
-                  <span role="cell">{fmtWhen(c.started_at)}</span>
+                <div className="itable-row" role="row" key={c.id}>
+                  {/* The button's ::after covers the row, so a click
+                      anywhere in it opens the conversation. */}
+                  <span role="cell">
+                    <button
+                      type="button"
+                      className="itable-open"
+                      onClick={() => setSelected(c)}
+                      aria-label={`Open the conversation of ${fmtWhen(c.started_at)}`}
+                    >
+                      {fmtWhen(c.started_at)}
+                    </button>
+                  </span>
                   <span role="cell" className="itable-agent">
                     {c.agent_name || c.room_name}
                   </span>
@@ -735,12 +784,13 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
                       "–"
                     )}
                   </span>
-                </button>
+                </div>
               ))}
             </div>
           </div>
         </>
       )}
+      </div>
 
       <div className="btn-row">
         <button className="btn ghost" onClick={onBack}>

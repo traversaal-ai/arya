@@ -43,6 +43,7 @@ nothing else in the worker changes.
 import inspect
 import logging
 import os
+import re
 
 import httpx
 from livekit.agents import (
@@ -50,7 +51,9 @@ from livekit.agents import (
     APIConnectOptions,
     TurnHandlingOptions,
     inference,
+    llm as llm_mod,
 )
+from livekit.agents.tokenize.basic import split_words
 from livekit.agents.voice.agent_session import SessionConnectOptions
 from livekit.plugins import google, groq, openai, silero
 from openai import AsyncClient as _RawOpenAIAsyncClient
@@ -134,36 +137,81 @@ def _response_cap(llm_cfg: dict, *, floor: int = 0) -> int:
         return 0
     return max(int(cap), floor)
 
-# Local inference under memory/CPU pressure regularly exceeds the SDK's
-# 10s default per-request timeout — the plugins then abort work that was
-# genuinely progressing (seen live: whisper 18s on a 7s clip, everything
-# retried into failure). Patience over retries for the local path. The
-# timeouts are hardware-dependent by nature — env-overridable.
+# How long the caller waits, in silence, for each local stage. These were
+# 60, 90 and 60 seconds with a retry, so a stuck model cost minutes. They
+# are still above the SDK's 10s default on purpose: the bundled models run
+# on the CPU, and work that was genuinely progressing took 18s here (whisper
+# on a 7s clip). On a GPU, 5, 10 and 5 are the numbers to set.
+#
+# No SDK retry: repeating a request that timed out on a busy CPU only
+# lengthens the queue. call_failure.py asks the caller to repeat instead,
+# and a service that is not running refuses at once, without any wait.
 LOCAL_CONN_OPTIONS = SessionConnectOptions(
     stt_conn_options=APIConnectOptions(
-        timeout=float(os.environ.get("LOCAL_STT_TIMEOUT_S", "60")), max_retry=1
+        timeout=float(os.environ.get("LOCAL_STT_TIMEOUT_S") or 20), max_retry=0
     ),
     llm_conn_options=APIConnectOptions(
-        timeout=float(os.environ.get("LOCAL_LLM_TIMEOUT_S", "90")), max_retry=1
+        timeout=float(os.environ.get("LOCAL_LLM_TIMEOUT_S") or 30), max_retry=0
     ),
     tts_conn_options=APIConnectOptions(
-        timeout=float(os.environ.get("LOCAL_TTS_TIMEOUT_S", "60")), max_retry=1
+        timeout=float(os.environ.get("LOCAL_TTS_TIMEOUT_S") or 20), max_retry=0
     ),
 )
 
+# Hosted providers: the SDK's default is four attempts of 10s each, 46s of
+# silence when a provider hangs. One retry covers a blip; after that the
+# caller is told (call_failure.py). Streaming speech to text keeps the SDK
+# default, because its retries are reconnects of a background stream and
+# cost the caller nothing.
+_HOSTED_ONCE = APIConnectOptions(max_retry=1)
+
+
+def _hosted_conn_options(streaming_stt: bool) -> SessionConnectOptions:
+    return SessionConnectOptions(
+        llm_conn_options=_HOSTED_ONCE,
+        tts_conn_options=_HOSTED_ONCE,
+        **({} if streaming_stt else {"stt_conn_options": _HOSTED_ONCE}),
+    )
+
+
+def _local_client(base_url: str, read_s: float) -> _RawOpenAIAsyncClient:
+    """An OpenAI client for a local speech server that really stops waiting
+    after `read_s`. The plugin passes its own 30s read limit with every
+    request, which beats the client's, so the limit is put back on the way
+    out (httpx reads it from the request after the hooks have run)."""
+
+    async def _cap_read(request: httpx.Request) -> None:
+        timeout = dict(request.extensions.get("timeout") or {})
+        timeout["read"] = read_s
+        request.extensions["timeout"] = timeout
+
+    return _RawOpenAIAsyncClient(
+        max_retries=0,
+        api_key="not-needed",
+        base_url=base_url,
+        http_client=httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=min(read_s, 15.0), read=read_s,
+                                  write=15.0, pool=15.0),
+            event_hooks={"request": [_cap_read]},
+            follow_redirects=True,
+            limits=httpx.Limits(
+                max_connections=50, max_keepalive_connections=50,
+                keepalive_expiry=120,
+            ),
+        ),
+    )
+
 
 class _LocalTTS(openai.TTS):
-    """Patience fix for the local TTS path against a self-hosted
-    OpenAI-compatible server (Speaches/Kokoro, vllm-omni, a custom vLLM TTS
-    endpoint).
+    """The local TTS path against a self-hosted OpenAI-compatible server
+    (Speaches/Kokoro, vllm-omni, a custom vLLM TTS endpoint), with our own
+    client so LOCAL_TTS_TIMEOUT_S is the limit that applies.
 
-    The plugin's default httpx client used to cap reads at 5s — far tighter
-    than LOCAL_CONN_OPTIONS' 60s TTS patience. A cold/CPU-bound Speaches
-    instance (no CUDA lib in that container, falls back to CPU) commonly
-    takes 4-8s+ per request, which tripped the plugin's inner timeout before
-    the outer retry wrapper ever got a chance ("Request timed out." even
-    though Speaches eventually returned valid audio). We build our own
-    client with matching patience instead.
+    The plugin's default httpx client used to cap reads at 5s, while a
+    cold/CPU-bound Speaches instance (no CUDA lib in that container, falls
+    back to CPU) commonly takes 4-8s+ per request ("Request timed out." even
+    though Speaches eventually returned valid audio). Its per-request limit
+    is 30s now, which is the opposite problem; see _local_client.
 
     HISTORY (plugin 1.8): this class also used to override synthesize() to
     force the binary decoder, because openai.TTS picked its decoder from a
@@ -171,29 +219,15 @@ class _LocalTTS(openai.TTS):
     else spoke OpenAI's SSE protocol — which no local backend does, so the
     emitter silently got zero audio frames. The plugin now decides from the
     response's Content-Type instead, which is correct for these servers, so
-    the override is gone. Note the plugin also passes its own
-    `timeout=httpx.Timeout(30, connect=...)` per request now, so the read
-    ceiling on this path is effectively 30s rather than the 60s below; raise
-    LOCAL_TTS_TIMEOUT_S alone and it will not lift that inner limit.
+    the override is gone.
     """
 
-    def __init__(
-        self, *, model: str, voice: str, base_url: str, api_key: str, response_format: str
-    ) -> None:
-        client = _RawOpenAIAsyncClient(
-            max_retries=0,
-            api_key=api_key,
-            base_url=base_url,
-            http_client=httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=15.0, read=60.0, write=15.0, pool=15.0),
-                follow_redirects=True,
-                limits=httpx.Limits(
-                    max_connections=50, max_keepalive_connections=50, keepalive_expiry=120
-                ),
-            ),
-        )
+    def __init__(self, *, model: str, voice: str, base_url: str,
+                 response_format: str) -> None:
         super().__init__(
-            model=model, voice=voice, response_format=response_format, client=client
+            model=model, voice=voice, response_format=response_format,
+            client=_local_client(
+                base_url, LOCAL_CONN_OPTIONS.tts_conn_options.timeout),
         )
         # openai.TTS.__init__ sets _owns_client = (client is None) -- False
         # here since we passed our own, which would skip closing it on
@@ -212,7 +246,41 @@ class _LocalTTS(openai.TTS):
 MAX_TOOL_STEPS = 8
 
 
-def _turn_handling(cfg: dict) -> TurnHandlingOptions:
+def _interruption(streaming_stt: bool) -> dict:
+    """When the caller may cut the agent off.
+
+    Streaming speech to text delivers words while they are being said, so
+    the rule is two of them. A single word spoken while the agent is busy
+    ("sure", "okay", "yes") is a backchannel, not an interruption. Seen
+    live: "Sure" during a 15 s flight search cancelled the tool turn, the
+    result never reached the model, and it invented three flights, then
+    booked a real one the caller had never heard. Two words is the smallest
+    change that stops that; "stop" still needs "please stop".
+
+    Batch speech to text (Groq, local, OpenAI with streaming off) has no
+    words until the caller has finished, so a word count can never be met
+    while they speak and nobody could cut in. There the rule is half a
+    second of speech, the SDK default. If no words follow, the agent picks
+    up where it stopped. The single-word case is caught by
+    Assistant.stt_node instead (is_backchannel).
+    """
+    return {"min_words": 2} if streaming_stt else {
+        "min_words": 0, "min_duration": 0.5}
+
+
+def is_backchannel(text: str, session) -> bool:
+    """A lone word over a busy agent, on a session where the SDK is not
+    counting words itself. "Busy" is a reply or tool run still going, also
+    while it is paused because the caller made a sound."""
+    if session.options.interruption["min_words"] > 0:
+        return False
+    speech = session.current_speech
+    if speech is None or speech.interrupted or not speech.allow_interruptions:
+        return False
+    return len(split_words(text, split_character=True)) == 1
+
+
+def _turn_handling(cfg: dict, *, streaming_stt: bool) -> TurnHandlingOptions:
     td_cfg = cfg.get("turn_detection", {})
     td_kwargs = {"version": td_cfg.get("version", "v1-mini")}
     if td_cfg.get("unlikely_threshold") is not None:
@@ -221,13 +289,7 @@ def _turn_handling(cfg: dict) -> TurnHandlingOptions:
     # cloud v1 attempt that 401s on self-hosted servers.
     return TurnHandlingOptions(
         turn_detection=inference.TurnDetector(**td_kwargs),
-        # A single word spoken while the agent is busy ("sure", "okay",
-        # "yes") is a backchannel, not an interruption. Seen live: "Sure"
-        # during a 15 s flight search cancelled the tool turn, the result
-        # never reached the model, and it invented three flights, then
-        # booked a real one the caller had never heard. Two words is the
-        # smallest change that stops that; "stop" still needs "please stop".
-        interruption={"min_words": 2},
+        interruption=_interruption(streaming_stt),
     )
 
 
@@ -245,7 +307,7 @@ def build_judge_llm(cfg: dict, keys: dict, *, fallback: bool = False):
     usable judge provider is configured.
 
     Deliberately NOT the session's LLM object: that one carries the voice
-    output cap (~150 tokens), which would truncate a judge's verdict
+    output cap (max_response_tokens), which could truncate a judge's verdict
     tool-call mid-JSON.
 
     cfg.evals.judge_provider: "agent" (default) follows the agent's own
@@ -254,10 +316,10 @@ def build_judge_llm(cfg: dict, keys: dict, *, fallback: bool = False):
 
     The MODEL is pinned per provider, never inherited from the agent.
     Verdicts are extracted via forced tool calls (tool_choice="required"),
-    which reasoning-family models fail at: a gpt-5.6 judge spent its
-    budget reasoning and never emitted the verdict, so a whole call was
-    scored off one surviving check. Groq pins llama (not GPT-OSS) for the
-    same reason: GPT-OSS reasons in-band. Env-overridable for experiments.
+    which reasoning-family models fail at while they reason: a gpt-5.6
+    judge spent its budget reasoning and never emitted the verdict, so a
+    whole call was scored off one surviving check. Env-overridable for
+    experiments.
 
     Local never judges: 3B-class local models fail forced tool calls too
     often to be worth the misleading scores. config.validate() surfaces
@@ -291,15 +353,21 @@ def build_judge_llm(cfg: dict, keys: dict, *, fallback: bool = False):
     if provider == "openai":
         if not keys.get("openai"):
             return None
-        # 4.1-mini over 4o-mini: equally cheap, stronger tool-caller, and
-        # observed project keys that block 4o-mini while allowing 4.1-mini.
-        # 4o-mini stays as the fallback for orgs where it is the reverse.
-        model = (
-            os.environ.get("EVALS_JUDGE_FALLBACK_OPENAI", "gpt-4o-mini")
+        # 4.1-mini and 4o-mini judged here until OpenAI set their end date
+        # (14 Jan 2027). The 5.6 family is used with reasoning switched off,
+        # which is what makes a forced tool call reliable on it. Not
+        # gpt-6-luna: the SDK's own judges send every model without "gpt-5"
+        # in its name a temperature, and it may refuse one.
+        model = catalog.openai_model(
+            os.environ.get("EVALS_JUDGE_FALLBACK_OPENAI", "gpt-5.6-terra")
             if fallback
-            else os.environ.get("EVALS_JUDGE_MODEL_OPENAI", "gpt-4.1-mini")
+            else os.environ.get("EVALS_JUDGE_MODEL_OPENAI", "gpt-5.6-luna")
         )
-        return openai.LLM(model=model, api_key=keys["openai"])
+        effort = (catalog.openai_llm_entry(model) or {}).get("reasoning_effort")
+        return openai.LLM(
+            model=model, api_key=keys["openai"],
+            **({"reasoning_effort": effort} if effort else {}),
+        )
     if provider == "gemini":
         if not keys.get("gemini"):
             return None
@@ -316,9 +384,22 @@ def build_judge_llm(cfg: dict, keys: dict, *, fallback: bool = False):
     return None
 
 
+def judge_kwargs(model: str) -> dict:
+    """Extra settings for one per-answer judge request: temperature 0 where
+    the model takes it, nothing where it is refused or deprecated."""
+    name = model.split("/")[-1]
+    entry = catalog.openai_llm_entry(name) or next(
+        (m for m in catalog.get("gemini_models")["llm"] if m["id"] == name), None)
+    if entry is not None:
+        takes = entry.get("temperature", True)
+    else:
+        takes = not re.match(r"gpt-[5-9]|o\d|gemini-[3-9]", name)
+    return {"temperature": 0.0} if takes else {}
+
+
 def _build_local_session(
     cfg: dict, stt_cfg: dict, llm_cfg: dict, prompt: str | None, has_tools: bool,
-    *, text_only: bool = False,
+    *, text_only: bool = False, backup: dict | None = None,
 ) -> AgentSession:
     lcl_cfg = cfg.get("local", {}) or {}
     local_defaults = catalog.get("local_defaults")
@@ -385,26 +466,22 @@ def _build_local_session(
     stt_kwargs = {
         "model": stt_model,
         "language": stt_cfg.get("language", "en"),
-        "base_url": stt_base,
-        "api_key": "not-needed",
+        "client": _local_client(
+            stt_base, LOCAL_CONN_OPTIONS.stt_conn_options.timeout),
     }
     if prompt:
         stt_kwargs["prompt"] = prompt
 
     return _session(
-        text_only,
+        text_only, cfg, backup,
         stt=openai.STT(**stt_kwargs),
         llm=llm,
         tts=_LocalTTS(
             model=tts_model,
             voice=lcl["voice"],
             base_url=tts_base,
-            api_key="not-needed",
             response_format="wav",
         ),
-        vad=silero.VAD.load(),
-        turn_handling=_turn_handling(cfg),
-        max_tool_steps=MAX_TOOL_STEPS,
         conn_options=LOCAL_CONN_OPTIONS,
     )
 
@@ -555,7 +632,19 @@ def gemini_thinking(model: str, thinking_config: dict) -> dict:
     return out
 
 
-def _session(text_only: bool, **kw) -> AgentSession:
+_vad = None
+
+
+def vad():
+    """The voice activity model, loaded once per process. agent._prewarm
+    calls this while the worker is idle, so no call pays for the load."""
+    global _vad
+    if _vad is None:
+        _vad = silero.VAD.load()
+    return _vad
+
+
+def _session(text_only: bool, cfg: dict, backup: dict | None = None, **kw) -> AgentSession:
     """The one place an AgentSession is made.
 
     A text-only session (a WhatsApp thread: text in, text out, no audio in
@@ -570,10 +659,52 @@ def _session(text_only: bool, **kw) -> AgentSession:
     the channel are transcribed and spoken by the bridge itself, so the
     worker loses nothing here.
     """
+    streaming = kw["stt"].capabilities.streaming
+    if backup:
+        # The SDK switches when the main model fails or stays silent for
+        # attempt_timeout, keeps trying the main one in the background and
+        # returns to it. Once an answer has started it is never restarted on
+        # the other model: the caller has already heard part of it.
+        kw["llm"] = llm_mod.FallbackAdapter(
+            [kw["llm"], backup["llm"]], attempt_timeout=backup["after_s"])
+    kw.setdefault("conn_options", _hosted_conn_options(streaming))
     if text_only:
-        for k in ("stt", "tts", "vad", "turn_handling", "expressive"):
+        for k in ("stt", "tts", "expressive"):
             kw.pop(k, None)
-    return AgentSession(**kw)
+    else:
+        kw["vad"] = vad()
+        kw["turn_handling"] = _turn_handling(cfg, streaming_stt=streaming)
+    return AgentSession(max_tool_steps=MAX_TOOL_STEPS, **kw)
+
+
+def _backup_llm(cfg: dict, keys: dict, has_tools: bool) -> dict | None:
+    """The agent's backup language model, built the way its provider builds
+    its own (so every per-model quirk below applies to it), or None. A backup
+    that cannot be built is logged and left out: it must never stop a call
+    the main model could have taken."""
+    spec = config.backup_model(cfg)
+    if spec is None:
+        return None
+    why = config.backup_problem(cfg, keys)
+    if why:
+        logger.warning(f"backup model not used: {why}")
+        return None
+    provider, model = spec["provider"], spec.get("model")
+    # llm.model belongs to the main provider, and dropping `backup` ends the
+    # recursion.
+    own = {k: v for k, v in (cfg.get("llm") or {}).items()
+           if k not in ("backup", "model")}
+    sub = cfg | {"provider": provider, "llm": own}
+    if model and provider == "openai":
+        own["model"] = model
+    elif model and provider in ("groq", "gemini"):
+        sub[provider] = (cfg.get(provider) or {}) | {"llm_model": model}
+    try:
+        llm = build_session(sub, keys, has_tools=has_tools, text_only=True).llm
+    except Exception as e:
+        logger.warning(f"backup model not used: {e}")
+        return None
+    return {"llm": llm, "after_s": float(spec.get("after_s", config.BACKUP_AFTER_S))}
 
 
 def build_session(cfg: dict, keys: dict, *, has_tools: bool,
@@ -582,10 +713,12 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
     stt_cfg = cfg.get("stt", {})
     llm_cfg = cfg.get("llm", {})
     prompt = _stt_prompt(stt_cfg)
+    backup = _backup_llm(cfg, keys, has_tools)
 
     if provider == "local":
         return _build_local_session(
-            cfg, stt_cfg, llm_cfg, prompt, has_tools, text_only=text_only)
+            cfg, stt_cfg, llm_cfg, prompt, has_tools, text_only=text_only,
+            backup=backup)
 
     if provider == "groq":
         g = catalog.get("groq_defaults") | cfg.get("groq", {})
@@ -611,7 +744,7 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
         if has_tools:
             llm_kwargs["parallel_tool_calls"] = False
         return _session(
-            text_only,
+            text_only, cfg, backup,
             stt=groq.STT(**stt_kwargs),
             llm=groq.LLM(**llm_kwargs),
             tts=groq.TTS(
@@ -619,9 +752,6 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
                 voice=g["voice"],
                 api_key=api_key,
             ),
-            vad=silero.VAD.load(),
-            turn_handling=_turn_handling(cfg),
-            max_tool_steps=MAX_TOOL_STEPS,
         )
 
     if provider == "gemini":
@@ -686,7 +816,7 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
         expressive = dict(g.get("expressive_options") or {}) if g.get("expressive") else False
 
         return _session(
-            text_only,
+            text_only, cfg, backup,
             stt=google.beta.GeminiSTT(**stt_kwargs),
             llm=google.LLM(**llm_kwargs),
             # GeminiTTS is still under `beta` in the plugin: keep the only
@@ -696,9 +826,6 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
                 voice_name=g["voice"],
                 api_key=api_key,
             ),
-            vad=silero.VAD.load(),
-            turn_handling=_turn_handling(cfg),
-            max_tool_steps=MAX_TOOL_STEPS,
             expressive=expressive,
         )
 
@@ -740,14 +867,11 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
     if prompt and not stt_kwargs["use_realtime"]:
         stt_kwargs["prompt"] = prompt
 
-    llm_model = llm_cfg.get("model", o["llm_model"])
+    llm_model = catalog.openai_model(llm_cfg.get("model", o["llm_model"]))
     # Look up per-model quirks in the curated catalog; a hand-edited config
     # with a model outside the catalog falls back to always sending
     # temperature (the plugin/API default for ordinary chat models).
-    llm_entry = next(
-        (m for m in catalog.get("openai_models")["llm"] if m["id"] == llm_model),
-        None,
-    )
+    llm_entry = catalog.openai_llm_entry(llm_model)
     llm_kwargs = {"model": llm_model, "api_key": api_key}
     if llm_entry is None or llm_entry.get("temperature", True):
         llm_kwargs["temperature"] = llm_cfg.get("temperature", DEFAULT_TEMPERATURE)
@@ -775,7 +899,7 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
         llm_kwargs["parallel_tool_calls"] = False
 
     return _session(
-        text_only,
+        text_only, cfg, backup,
         stt=openai.STT(**stt_kwargs),
         llm=openai.LLM(**llm_kwargs),
         tts=openai.TTS(
@@ -783,7 +907,4 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
             voice=tts_cfg.get("voice", o["voice"]),
             api_key=api_key,
         ),
-        vad=silero.VAD.load(),
-        turn_handling=_turn_handling(cfg),
-        max_tool_steps=MAX_TOOL_STEPS,
     )

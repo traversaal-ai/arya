@@ -10,6 +10,7 @@ import asyncio
 import logging
 
 import catalog
+import redact
 
 logger = logging.getLogger("memory")
 
@@ -64,6 +65,7 @@ class Memory:
         """Queue a turn for fact extraction; never awaited on the hot path."""
         if not content:
             return
+        content = redact.scrub(content)
 
         async def _add():
             try:

@@ -6,23 +6,22 @@ test depends on it. And the real desk must not let one customer reach
 another's orders by any phrasing, because that is the whole point of
 identifying people by their number rather than by what they say.
 
-The database-backed tests use ARYA_SHOP_DSN (or backend/.env.local) and
-skip when it is unset or unreachable, the same way the read-only connector
-tests do. They insert a return, so the seed script is how you reset.
+The database-backed tests use ARYA_TEST_SHOP_DSN and skip when it is unset or
+unreachable, the same way the read-only connector tests do. They insert a
+return, so give them a seeded copy of the demo shop, never a real one
+(ARYA_SHOP_DSN is not read for that reason).
 """
 
 import asyncio
 import os
-import pathlib
 import socket
+import time
+import types
 from urllib.parse import urlparse
 
 import pytest
-from dotenv import load_dotenv
 
 import tools as tools_mod
-
-load_dotenv(pathlib.Path(__file__).resolve().parent.parent / ".env.local")
 
 # The main persona in demo/shop/seed.sql, and a phone nobody has.
 USAMA_PHONE = "923358370304"
@@ -201,7 +200,7 @@ async def test_tools_before_identification_say_so(monkeypatch):
 
 
 def _dsn() -> str:
-    return (os.environ.get(tools_mod.SHOP_DSN_ENV) or "").strip()
+    return (os.environ.get("ARYA_TEST_SHOP_DSN") or "").strip()
 
 
 async def _reachable(dsn: str) -> bool:
@@ -220,10 +219,11 @@ async def _reachable(dsn: str) -> bool:
 
 
 @pytest.fixture
-async def shop():
+async def shop(monkeypatch):
     d = _dsn()
     if not d or not await _reachable(d):
-        pytest.skip("no reachable shop database (set ARYA_SHOP_DSN)")
+        pytest.skip("no reachable shop database (set ARYA_TEST_SHOP_DSN)")
+    monkeypatch.setenv(tools_mod.SHOP_DSN_ENV, d)
     tools_mod._shop["pools"].clear()
     yield d
     await tools_mod.close_shop_pools()
@@ -363,9 +363,18 @@ async def test_a_return_is_written_once_and_then_refused(shop):
     # find the row from a previous run; the invariant is the second call.
     fns = _fns(tools_mod._shop_order_tools(_whatsapp(USAMA_PHONE)))
     await fns["find_orders"](None)
-    first = await fns["start_return"](
-        None, reason="test: door hinge cracked", item="the top load washer",
-        note="Photo shows a crack along the door hinge.")
+    said = []
+    call = types.SimpleNamespace(session=types.SimpleNamespace(
+        current_agent=types.SimpleNamespace(chat_ctx=types.SimpleNamespace(items=said))))
+    ask = {"reason": "test: door hinge cracked", "item": "the top load washer",
+           "note": "Photo shows a crack along the door hinge."}
+    first = await fns["start_return"](call, **ask)
+    # Nothing is written until the customer has answered the read-back.
+    assert "Nothing has been done yet" in first or "already open" in first
+    said += [types.SimpleNamespace(role="assistant", created_at=time.time() + 1),
+             types.SimpleNamespace(role="user")]
+    if "already open" not in first:
+        first = await fns["start_return"](call, **ask)
     assert ("Return RET-" in first) or ("already open" in first)
     again = await fns["start_return"](
         None, reason="test: changed my mind", item="the top load washer")

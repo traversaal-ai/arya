@@ -28,8 +28,9 @@ export default function Menu({ items }) {
   }, [open]);
 
   // Focus the first item on open so the arrow keys have somewhere to start.
+  // Not index 0: a heading there has no ref (the Home menu starts with one).
   useEffect(() => {
-    if (open) itemRefs.current[0]?.focus();
+    if (open) itemRefs.current.find(Boolean)?.focus();
   }, [open]);
 
   function close({ restoreFocus = true } = {}) {

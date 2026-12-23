@@ -16,9 +16,7 @@ from qdrant_client.models import (
     FieldCondition,
     Filter,
     FilterSelector,
-    IsEmptyCondition,
     MatchValue,
-    PayloadField,
     PayloadSchemaType,
     PointStruct,
     VectorParams,
@@ -74,6 +72,13 @@ CHUNK_OVERLAP = 200
 
 def chunk(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
     """Fixed size + overlap (~500 tokens / 50)."""
+    if not 0 <= overlap < size:
+        # The window would never move forward, and this runs on the API's
+        # event loop: every request would hang with it.
+        raise ValueError(
+            f"chunks of {size} characters cannot overlap by {overlap}:"
+            " the overlap must be 0 or more and smaller than the chunk"
+        )
     chunks, start = [], 0
     while start < len(text):
         piece = text[start : start + size].strip()
@@ -125,6 +130,11 @@ def ensure_collection(client: QdrantClient, name: str, dim: int) -> None:
             pass
 
 
+# The agent_id of a document every agent may use. Not a valid agent id, so
+# it can never collide with one.
+SHARED = "*"
+
+
 def upsert_chunks(
     client: QdrantClient,
     name: str,
@@ -142,7 +152,7 @@ def upsert_chunks(
             "chunk_index": i,
             "text": c,
         }
-        # Untagged chunks are "shared" docs, visible to every agent.
+        # SHARED makes a chunk visible to every agent; untagged, to none.
         if agent_id:
             payload["agent_id"] = agent_id
         points.append(PointStruct(id=str(uuid.uuid4()), vector=v, payload=payload))
@@ -156,16 +166,15 @@ def search(
     top_k: int,
     agent_id: str | None = None,
 ) -> list[dict]:
-    # Agent scoping: an agent retrieves its own docs OR untagged (shared)
-    # docs. No agent_id = no filter (search everything).
-    query_filter = None
-    if agent_id:
-        query_filter = Filter(
-            should=[
-                FieldCondition(key="agent_id", match=MatchValue(value=agent_id)),
-                IsEmptyCondition(is_empty=PayloadField(key="agent_id")),
-            ]
-        )
+    # Agent scoping: an agent retrieves its own docs and the ones shared on
+    # purpose. A doc with no tag belongs to nobody and is never retrieved:
+    # a forgotten tag must not put one client's file in another's answers.
+    query_filter = Filter(
+        should=[
+            FieldCondition(key="agent_id", match=MatchValue(value=tag))
+            for tag in {agent_id or SHARED, SHARED}
+        ]
+    )
     hits = client.query_points(
         name, query=vector, limit=top_k, query_filter=query_filter
     ).points

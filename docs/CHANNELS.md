@@ -8,7 +8,7 @@ web widget uses. Nothing about the agent itself changes.
 A channel is not a connector. Connectors are the agent reaching out to
 something (a calendar, a database). A channel is a customer arriving.
 That is why channels live on **Publish and deploy**, next to the share
-link, rather than in Options.
+link, and not under Edit agent.
 
 ## What you need from Meta
 
@@ -133,16 +133,17 @@ hint on the card explains why, rather than leaving you to find out from a
 customer. Setting Photos to off refuses them regardless.
 
 The image is shrunk before it reaches the model, and it is not stored.
-History records that a photo arrived, and its caption, not the picture.
+Conversations records that a photo arrived, and its caption, not the picture.
 
 ### Voice notes
 
 A voice note is transcribed and answered like any other message. The words
-go into the conversation, so History, memory and search all see them.
+go into the conversation, so the Conversations screen, memory and search all
+see them.
 
 Transcription and spoken replies use the agent's own provider: OpenAI,
 Groq and the local stack over their speech routes, Gemini through Google's
-API in the voice chosen on Options. With expressive delivery switched on
+API in the voice chosen in Edit agent. With expressive delivery switched on
 for a Gemini agent, each spoken reply is given the agent's expressive
 settings as a direction ("say this warmly, without fillers"), the nearest
 a plain-text reply can get to the call pipeline's expressive mode.
@@ -165,8 +166,8 @@ arrive as tappable text, because an address read aloud is useless.
 ### Knowing who is messaging
 
 With the "Order & Returns Agent" template, the agent's order tools answer
-from your own shop database as soon as you attach it: Options, Connectors,
-Add database, paste the connection string, attach it to the agent. If the
+from your own shop database as soon as you attach it: Edit agent, Advanced
+settings, Connectors, Add database, paste the connection string, attach it to the agent. If the
 database has the shop's tables (customers, orders, order items, returns,
 see `demo/shop/README.md` for a ready-made one), the connector card says
 the order tools will use it, and Preview lists them as live. Any other
