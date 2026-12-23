@@ -6,9 +6,10 @@ Two jobs, both pure text in, text out:
                     memory is STORED or handed to a side service: payment
                     cards, IBANs, card security codes and numbers a caller
                     labels as an account number keep their last four digits.
-  quiet_logs()      once per process: every log line has email addresses and
-                    keys in URLs masked, whoever wrote it (httpx logs whole
-                    URLs, and a vendor's error often quotes the customer).
+  quiet_logs()      once per process: every log message and traceback has
+                    email addresses and keys in URLs masked, whoever wrote it
+                    (httpx logs whole URLs, and a vendor's error often quotes
+                    the customer). Fields passed as `extra=` are not touched.
 
 Our own log lines leave names out and use email() / phone(). What scrub()
 cannot do: the providers that run the live call (speech, model, voice) hear
@@ -103,7 +104,11 @@ def scrub_history(history) -> None:
 
 # ─── logs ────────────────────────────────────────────────────────────────────
 
-_EMAIL = re.compile(r"([\w+-])[\w.+-]*(@|%40)([\w-]+(?:\.[\w-]+)+)")
+# The lookbehind lets a match start only where a word starts. Without it every
+# letter of a long unbroken word is tried in turn, and one request with a very
+# long address holds the whole server up while its log line is written.
+_EMAIL = re.compile(
+    r"(?<![\w.+-])(\.*[\w+-])[\w.+-]*(@|%40)([\w-]+(?:\.[\w-]+)+)")
 _URL_SECRET = re.compile(
     r"(?i)([?&](?:api_?key|key|token|access_token|admin|code|state|secret|sig(?:nature)?)=)[^&\s\"']+")
 
@@ -130,6 +135,7 @@ def quiet_logs() -> None:
         return
     _quiet = True
     make = logging.getLogRecordFactory()
+    tracebacks = logging.Formatter()
 
     def clean(v):
         if isinstance(v, str):
@@ -144,6 +150,13 @@ def quiet_logs() -> None:
         record.msg = clean(record.msg)
         if isinstance(record.args, tuple):
             record.args = tuple(clean(a) for a in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {k: clean(v) for k, v in record.args.items()}
+        if record.exc_info and record.exc_info[0]:
+            # A traceback ends with the error's own text. Both formatters in
+            # use (logging's and LiveKit's JSON one) print exc_text as is.
+            record.exc_text = log_text(tracebacks.formatException(record.exc_info))
+            record.exc_info = None
         return record
 
     logging.setLogRecordFactory(factory)

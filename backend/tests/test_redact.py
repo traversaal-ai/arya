@@ -2,6 +2,8 @@
 customer details and keys stay out of the logs."""
 
 import logging
+import sys
+import time
 import types
 
 import pytest
@@ -65,6 +67,29 @@ def test_logs_carry_no_address_and_no_key(caplog):
     out = caplog.text
     assert "jane.doe" not in out and "sk-1" not in out
     assert "j***@example.com" in out and "&q=2" in out and '"200"' in out
+
+
+def test_a_very_long_word_does_not_hold_the_server_up():
+    """An address like this reaches the access log of anyone who can open a
+    connection. It used to take 13 seconds, with every other call waiting."""
+    start = time.perf_counter()
+    for text in ("/" + "a" * 60_000, "a." * 30_000, "." * 60_000, "-a@" * 20_000):
+        assert redact.log_text(text) == text
+    assert time.perf_counter() - start < 1
+    assert "jane.doe" not in redact.log_text("sent to...jane.doe@example.com")
+
+
+def test_a_traceback_is_masked_too():
+    redact.quiet_logs()
+    make = logging.getLogRecordFactory()
+    try:
+        raise ValueError("no user jane.doe@example.com")
+    except ValueError:
+        record = make("t", 40, "f", 1, "lookup failed", (), sys.exc_info())
+    out = logging.Formatter().format(record)
+    assert "ValueError: no user j***@example.com" in out and "jane.doe" not in out
+    record = make("t", 20, "f", 1, "for %(who)s", ({"who": "jane.doe@example.com"},), None)
+    assert record.getMessage() == "for j***@example.com"
 
 
 def test_helpers():
