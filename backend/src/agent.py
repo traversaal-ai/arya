@@ -700,12 +700,23 @@ class Assistant(Agent):
         # Embed the query with recent turns prepended so pronoun follow-ups
         # and STT-mangled names retrieve on conversation context, not the
         # bare utterance. Previously-injected KB excerpts are filtered out.
+        # Both are stored or sent to a side service, so a PIN given in answer
+        # to the agent's question is masked here, where that question is known.
+        asked, masked = "", {}
+        for item in turn_ctx.items:
+            role = getattr(item, "role", None)
+            if role in ("user", "assistant") and item is not new_message:
+                said = _without_excerpts(getattr(item, "text_content", None) or "")
+                masked[id(item)] = redact.scrub(said, asked if role == "user" else "")
+                if role == "assistant":
+                    asked = said
+        query = redact.scrub(query, asked)
         embed_query = query
         prior = []
         n_ctx = cfg.get("query_context_turns", 1)
         if n_ctx:
             prior = [
-                f"{item.role}: {_without_excerpts(item.text_content)}"
+                f"{item.role}: {masked[id(item)]}"
                 for item in turn_ctx.items
                 if item is not new_message
                 and getattr(item, "role", None) in ("user", "assistant")
@@ -1382,6 +1393,7 @@ async def _run_call(ctx: JobContext):
     _cit_seq = {"n": 0}
     _opts_held = {"n": 0}  # bubbles skipped while option cards wait for the right one
     _last_user = {"text": ""}  # the caller's most recent turn, for the link resolver
+    _last_agent = {"text": ""}  # what the agent said last, so a bare answer to "your PIN?" is masked
     _last_web = {"cits": []}  # last turn's web citations, so "send me that link" one turn later still resolves
     _greet = {"text": ""}  # the spoken greeting, so its bubble gets the template's openers
     # Why the call ended, for the Insights endings breakdown. Writers, in
@@ -1443,7 +1455,10 @@ async def _run_call(ctx: JobContext):
             logger.info(f"turn metrics ({item.role}): {m}")
         role = getattr(item, "role", None)
         # Card and account numbers go no further than the live providers.
-        text = redact.scrub(_without_excerpts(getattr(item, "text_content", None) or ""))
+        said = _without_excerpts(getattr(item, "text_content", None) or "")
+        text = redact.scrub(said, _last_agent["text"] if role == "user" else "")
+        if role == "assistant":
+            _last_agent["text"] = said
         if role == "user":
             _activity["t"] = time.monotonic()
             guard.caller_turn()

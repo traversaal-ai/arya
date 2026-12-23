@@ -49,6 +49,82 @@ def test_other_numbers_are_left_alone(text):
     assert redact.scrub(text) == text
 
 
+@pytest.mark.parametrize("said, stored", [
+    ("my PIN is 4821", "my PIN is [hidden]"),
+    ("the pin number is four eight two one", "the pin number is [hidden]"),
+    ("my pin is forty eight twenty one, thanks", "my pin is [hidden], thanks"),
+    ("my pin code is 1 2 3 4", "my pin code is [hidden]"),
+    ("the pin for my card is 4821", "the pin for my card is [hidden]"),
+    ("the passcode is 482913", "the passcode is [hidden]"),
+])
+def test_a_spoken_pin_is_hidden(said, stored):
+    assert redact.scrub(said) == stored
+
+
+@pytest.mark.parametrize("asked, said, stored", [
+    ("What is your PIN?", "4 8 2 1", "[hidden]"),
+    ("Could you tell me your PIN?", "it's four eight two one", "it's [hidden]"),
+    ("And the security code?", "one two three", "[hidden]"),
+    ("Can I have the card number?", "4242424242424243", "[number ending 4243]"),
+    # The same digits after another question are something else.
+    ("What is your order number?", "4821", "4821"),
+    ("What is your order number?", "4242 4242 4242 4243", "4242 4242 4242 4243"),
+    ("What is your phone number?", "4155550132", "4155550132"),
+    ("I will never ask for your PIN. Which room?", "4821", "4821"),
+    ("What is your PIN?", "12-10-2026", "12-10-2026"),
+    ("What is the total?", "1500", "1500"),
+])
+def test_a_bare_number_is_read_by_the_question_before_it(asked, said, stored):
+    assert redact.scrub(said, asked) == stored
+
+
+@pytest.mark.parametrize("said", [
+    "4242 4242 4242 4243",               # one digit misheard
+    "4242-4242-4242-424",                # one digit missed
+    "my visa is 424242424242424",
+    "3782 822463 1000",
+    "my card, four two four two four two four two four two four two four two four three",
+])
+def test_a_misheard_card_number_is_masked(said):
+    out = redact.scrub(said)
+    assert "[number ending " in out and "4242" not in out and "four two" not in out
+
+
+@pytest.mark.parametrize("text", [
+    "my order is 4242424242424243",
+    "tracking 4123 4567 8901 2345",
+    "reference 4000 1234 5678 9010",
+    "4242424242424243",                  # nothing says it is a card: documented
+    "I'll pay by card for order 48213",
+    "my pin code is 560001",             # a postcode in India
+    "pin it on the map at 12 Main Street",
+    "that is $4821.50 on my card",
+    "I paid 4821 dollars by card on 2026-12-23",
+    "call me on 0300 1234567 about my card",
+    "a table for four at seven thirty",
+])
+def test_orders_phones_dates_and_amounts_survive(text):
+    assert redact.scrub(text) == text
+
+
+def test_a_field_name_says_what_its_digits_are():
+    args = {"pin": "4821", "cvv": 123, "orderNumber": "4242 4242 4242 4243",
+            "card_number": "4242424242424243", "pin_code": "560001", "guests": 4}
+    assert redact.scrub_all(args) == {
+        "pin": "[hidden]", "cvv": "[hidden]", "orderNumber": "4242 4242 4242 4243",
+        "card_number": "[number ending 4243]", "pin_code": "560001", "guests": 4}
+
+
+def test_a_history_reads_each_answer_by_its_question():
+    def msg(role, text):
+        return types.SimpleNamespace(role=role, content=[text])
+    items = [msg("assistant", "What is your PIN?"), msg("user", "4821"),
+             msg("assistant", "And your room?"), msg("user", "4821")]
+    redact.scrub_history(types.SimpleNamespace(items=items))
+    assert [m.content[0] for m in items] == [
+        "What is your PIN?", "[hidden]", "And your room?", "4821"]
+
+
 def test_nested_values_and_histories():
     assert redact.scrub_all({"a": [CARD, 7, None]}) == {"a": ["[number ending 4242]", 7, None]}
     msg = types.SimpleNamespace(content=[f"it is {CARD}", 5])
@@ -75,6 +151,8 @@ def test_a_very_long_word_does_not_hold_the_server_up():
     start = time.perf_counter()
     for text in ("/" + "a" * 60_000, "a." * 30_000, "." * 60_000, "-a@" * 20_000):
         assert redact.log_text(text) == text
+    for text in ("4 " * 20_000, "pin is " * 9_000, "4242 " * 12_000, "twenty " * 9_000):
+        redact.scrub(text, "What is your PIN or card?")
     assert time.perf_counter() - start < 1
     assert "jane.doe" not in redact.log_text("sent to...jane.doe@example.com")
 
