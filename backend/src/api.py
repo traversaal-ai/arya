@@ -65,6 +65,7 @@ import netguard
 import rag
 import redact
 import secretbox
+import version_routes
 import visitors
 import website
 
@@ -875,6 +876,12 @@ async def put_active(req: ActiveReq):
             base = config.load_active()
         cfg = json.loads(json.dumps(base))  # deep copy
         config.deep_merge(cfg, req.overrides)
+    return await _save_config(cfg)
+
+
+async def _save_config(cfg: dict, make_active: bool = True) -> dict:
+    """The one way an owner's edit is saved. Going back to an earlier version
+    uses it too, with make_active off for an agent that is not the active one."""
     if cfg.get("business") and not cfg.get("instructions"):
         cfg["instructions"] = config.generate_instructions(
             cfg["business"], rag_enabled=cfg.get("rag", {}).get("enabled", False)
@@ -889,11 +896,15 @@ async def put_active(req: ActiveReq):
     if cfg.get("instructions") == "***":
         cfg.pop("instructions")
     await _prune_attachments(cfg)
-    config.save_active(cfg)
+    if make_active:
+        config.save_active(cfg)
     config.save_agent(cfg)  # keep the per-agent copy so it shows on Home
     problems = await _owner_problems(cfg)
     return {"saved": True, "problems": problems,
             "warnings": config.warnings(cfg), "config": cfg}
+
+
+api.include_router(version_routes.build(_save_config))
 
 
 # ─── deployments: publish an agent for embedding ─────────────────────────────

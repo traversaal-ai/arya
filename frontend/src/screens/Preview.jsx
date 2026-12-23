@@ -3,6 +3,7 @@ import { deleteAgent, getModels, listConnections, putActive } from "../api.js";
 import StepDots from "../components/StepDots.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import ErrorNote from "../components/ErrorNote.jsx";
+import VersionsCard from "../components/VersionsCard.jsx";
 import { IndustryIcon } from "../components/AppIcons.jsx";
 import { renderVars } from "../promptVars.js";
 // Same lucide family as the identity icons — passed the existing `ic map`
@@ -111,12 +112,14 @@ export default function Preview({
       .catch(() => setModelDefaults({}));
   }, []);
 
+  // Going back to a version can attach a connector to an agent without one.
+  const hasConnectors = (cfg.connectors || []).length > 0;
   useEffect(() => {
-    if (!(cfg.connectors || []).length) return;
+    if (!hasConnectors) return;
     listConnections()
       .then(setConnections)
       .catch(() => setConnections([]));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hasConnectors]);
 
   async function test() {
     setBusy(true);
@@ -501,6 +504,18 @@ export default function Preview({
           Delete agent
         </button>
       </div>
+
+      {!saving && !err && (
+        <VersionsCard
+          agentId={cfg.id}
+          disabled={busy}
+          onRestored={(res) => {
+            setProblems(res.problems || []);
+            setWarnings(res.warnings || []);
+            onUpdate(res.config);
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmOpen}

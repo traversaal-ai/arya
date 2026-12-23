@@ -24,6 +24,7 @@ import re
 import call_results
 import catalog
 import secretbox
+import versions
 
 logger = logging.getLogger("config")
 
@@ -329,6 +330,12 @@ def _agent_path(agent_id: str) -> pathlib.Path | None:
     return AGENTS_DIR / f"{agent_id}.json"
 
 
+def saved_agent_path(agent_id: str) -> pathlib.Path | None:
+    """The file of an agent that exists, or None."""
+    path = _agent_path(agent_id)
+    return path if path is not None and path.is_file() else None
+
+
 def valid_agent_id(agent_id: str) -> bool:
     return _agent_path(agent_id) is not None and len(agent_id) <= 100
 
@@ -338,9 +345,11 @@ def save_agent(cfg: dict) -> None:
     if path is None:
         return
     AGENTS_DIR.mkdir(parents=True, exist_ok=True)
+    versions.keep(path)  # an agent from before versions, or edited by hand
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     tmp.replace(path)
+    versions.keep(path)
 
 
 def list_saved_agents() -> list[dict]:
@@ -388,6 +397,7 @@ def delete_saved_agent(agent_id: str) -> bool:
     if path is None or not path.is_file():
         return False
     path.unlink()
+    versions.delete_all(path)
     return True
 
 

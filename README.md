@@ -292,6 +292,13 @@ same conversation. Press the **red hang-up button** when done, and
 **New conversation** whenever you like. To change anything later, open the
 agent from the home page and press **Edit agent**.
 
+**Undo an edit:** open the agent and look under **Versions** at the bottom of
+the Preview screen. Arya keeps the latest 50 saves that changed something, says
+which settings differ from now, and lets you add a note or go back to one. An
+edit is live as soon as it is saved: a call reads the saved agent when it
+starts, so an edit, or going back, reaches the next call and not one already in
+progress. There is no separate draft that callers do not see.
+
 **To shut everything down:** press `Ctrl+C` in the terminal, or run
 `docker compose down`. Your agent, keys, and documents are saved and will
 be there next time.

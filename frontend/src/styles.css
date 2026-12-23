@@ -3358,3 +3358,19 @@ button.optcard-pic:active { transform: scale(0.985); }
 }
 .itin-body span { font-size: 11.5px; color: var(--hint); }
 :is(.itin-card):focus-visible { border-radius: var(--r-sm); }
+
+/* Versions of a saved agent (Preview). Tokens only; dark mode needs nothing. */
+details.adv.ver-card { margin-top: 28px; }
+details.adv.ver-card > summary { margin-bottom: 0; }
+.ver-intro { margin: 12px 0; }
+.ver-list { list-style: none; padding: 0; }
+.ver { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ver-main { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.ver-title { font-size: 14px; font-weight: 500; color: var(--ink); }
+.ver-now { margin-left: 10px; }
+.ver-note { font-size: 13.5px; color: var(--ink-soft); margin-top: 4px; }
+.ver-main .hint { margin-top: 4px; }
+.ver-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.ver-form { flex: 1 0 100%; }
+.ver-form .btn-row { margin-top: 10px; }
+.ver-more { margin-top: 12px; }
