@@ -78,6 +78,16 @@ export const deleteAgent = (id) =>
 export const getActive = () => req("/api/agents/active");
 export const putActive = (body) =>
   req("/api/agents/active", { method: "PUT", body: JSON.stringify(body) });
+// Earlier versions of a saved agent. The list names what differs from now;
+// going back answers like putActive, plus the new version's number.
+export const getVersions = (id) => req(`/api/agents/${id}/versions`);
+export const noteVersion = (id, number, note) =>
+  req(`/api/agents/${id}/versions/${number}`, {
+    method: "PATCH",
+    body: JSON.stringify({ note }),
+  });
+export const restoreVersion = (id, number) =>
+  req(`/api/agents/${id}/versions/${number}/restore`, { method: "POST" });
 export const generatePrompt = (business, ragEnabled) =>
   req("/api/agents/generate-prompt", {
     method: "POST",

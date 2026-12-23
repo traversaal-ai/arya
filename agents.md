@@ -63,7 +63,8 @@ backend/
                        detail" when none do - and stay useful with nothing
                        uploaded.
   data/                RUNTIME STATE, gitignored: active-agent.json, keys.json,
-                       agents/<id>.json (every created agent, listed on Home)
+                       agents/<id>.json (every created agent, listed on Home),
+                       agents/versions/<id>/<n>.json (its earlier versions)
   src/
     agent.py           the worker. One LiveKit job = one call. Reads
                        active-agent.json + keys.json FRESH per job - config
@@ -306,6 +307,8 @@ backend/
     hold_line.py       "one moment" while a slow tool runs.
     config.py          templates, active config, keys, env endpoints,
                        validation, prompt generation (deterministic template).
+    versions.py        earlier versions of an agent; see "Versions" below.
+    version_routes.py  their routes, included in the `api` router.
     memory.py          hosted Mem0: recall at session start (2s timeout),
                        fire-and-forget add per user turn; list_for_user and
                        purge_user behind the Visitors screen.
@@ -856,6 +859,21 @@ upload those files again with `*`. Memories: mem0 `agent_id` entity when
 shares memories across agents, but only for the same visitor id, and a
 widget or WhatsApp visitor gets a different id per agent, so it only takes
 effect once identity spans agents (e.g. a site login). There is no UI for it.
+
+**Versions** - `config.save_agent()` calls `versions.keep()` before and after
+it writes, so every save that changes an agent (Preview, import, a connector
+detached everywhere) leaves a version, and one saved before this existed or
+edited by hand has its old config kept too. Save agents only through that
+function. The latest 50 are kept, numbers are never reused, and deleting the
+agent deletes them. A version holds connector attachments (ids and tool names)
+but no key, token or URL login: `without_private()` drops them, and going back
+takes the ones in use now. Routes: `GET /api/agents/{id}/versions` (what
+differs, no config), `GET` and `PATCH .../{n}` (read, set the note),
+`POST .../{n}/restore`, which saves through `api._save_config` like any edit
+and never changes which agent is active. A new config setting needs a name in
+`versions.LABELS`. An export carries no versions; an engine keeps its own.
+Limit: a call reads the saved agent when it starts, so a save or a restore
+reaches the next call. There is no draft hidden from live calls.
 
 **Change the generated prompt** - `config.generate_instructions()`. It's a
 deterministic template (no LLM call): wizard answers + fetched website text
