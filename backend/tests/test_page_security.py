@@ -55,6 +55,7 @@ def _origin_request(origin):
     ([], None, True),
     (["https://shop.example"], "https://shop.example", True),
     (["https://shop.example"], "https://other.example", False),
+    ([], "http://[", False),
     (["https://shop.example"], "http://localhost:5500", False),
 ])
 async def test_which_sites_may_use_a_key(serve, listed, origin, ok):
@@ -81,6 +82,15 @@ def test_the_widget_page_is_only_framed_by_listed_sites(
     r = client.get("/embed/pk_" + "a" * 24)
     assert r.headers["content-security-policy"] == f"frame-ancestors {ancestors}"
     assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_a_revoked_agent_says_so_inside_a_customers_page(serve):
+    """Under the default policy a visitor saw the browser's own "refused to
+    connect" in place of the sentence."""
+    r = serve(None).get("/embed/pk_" + "a" * 24)
+    assert r.status_code == 404 and "unavailable" in r.text
+    policy = r.headers["content-security-policy"]
+    assert "frame-ancestors *" in policy and "default-src 'none'" in policy
 
 
 def test_the_builder_policy_allows_its_own_inline_script_only(monkeypatch, tmp_path):

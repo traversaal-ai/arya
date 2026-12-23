@@ -66,7 +66,9 @@ def is_bridge_request(header_value: str | None) -> bool:
     expected = bridge_token()
     if not expected or not header_value:
         return False
-    return hmac.compare_digest(header_value.strip(), expected)
+    # As bytes: compare_digest raises on text outside ASCII, and this header
+    # is whatever a stranger sent.
+    return hmac.compare_digest(header_value.strip().encode(), expected.encode())
 
 
 def _sign(deployment_id, rand: str) -> str:
@@ -87,7 +89,8 @@ def verify_token(deployment_id, token: str | None) -> str | None:
     rand, sep, sig = token.partition(".")
     if not sep or not rand or len(sig) != _SIG_HEX:
         return None
-    if not hmac.compare_digest(sig, _sign(deployment_id, rand)):
+    if not hmac.compare_digest(sig.encode("utf-8", "replace"),
+                               _sign(deployment_id, rand).encode()):
         return None
     return rand
 

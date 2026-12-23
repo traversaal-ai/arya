@@ -75,6 +75,14 @@ def test_the_derived_secret_is_stable_without_the_env(monkeypatch):
     assert visitors.verify_token(DEP_A, tok) is None
 
 
+def test_odd_characters_are_refused_not_a_crash(secret, monkeypatch):
+    monkeypatch.setenv("ARYA_BRIDGE_TOKEN", "bridge-token")
+    assert not visitors.is_bridge_request("br\u00eddge")
+    rand = visitors.mint_token(DEP_A).split(".")[0]
+    assert visitors.verify_token(DEP_A, rand + "." + "\u00e9" * 24) is None
+    assert visitors.verify_token(DEP_A, rand + "." + "\ud800" * 24) is None
+
+
 def test_the_bridge_token_needs_a_value_on_both_sides(monkeypatch):
     monkeypatch.setenv("ARYA_BRIDGE_TOKEN", "bridge-1")
     assert visitors.is_bridge_request("bridge-1")
@@ -275,14 +283,6 @@ def test_channel_fields_need_the_bridge_token(session):
     assert "visitor_token" not in out
 
 
-# ─── editing and deleting one memory ─────────────────────────────────────────
-
-
-@pytest.fixture
-def mem0(monkeypatch):
-    """The admin API with Mem0 faked: visitor v1 owns memories m1 and m2,
-    anything else belongs to someone. Records what was changed."""
-    monkeypatch.setenv("ARYA_ADMIN_TOKEN", "test-admin")
 def test_only_the_bridge_may_skip_the_voice_check(session, monkeypatch):
     post, _ = session
     asked = []
@@ -299,6 +299,14 @@ def test_only_the_bridge_may_skip_the_voice_check(session, monkeypatch):
     assert asked == [False, True, False]
 
 
+# ─── editing and deleting one memory ─────────────────────────────────────────
+
+
+@pytest.fixture
+def mem0(monkeypatch):
+    """The admin API with Mem0 faked: visitor v1 owns memories m1 and m2,
+    anything else belongs to someone. Records what was changed."""
+    monkeypatch.setenv("ARYA_ADMIN_TOKEN", "test-admin")
     monkeypatch.setattr(api.config, "load_keys", lambda: {"mem0": "key"})
     calls = []
 
