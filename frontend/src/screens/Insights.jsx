@@ -468,7 +468,7 @@ export default function Insights({ onBack, onOpenAgent, initialAgentId = "" }) {
             <BarsCard
               key="endings"
               label="How calls end"
-              info="Caller ended: pressed End or closed the tab. Ended after silence: nobody spoke for the time set in Edit agent (3 minutes unless you changed it). Hit the time limit: reached the maximum call length. Connection lost: dropped without a goodbye. Unknown: nothing was recorded (older calls, server restarts)."
+              info="Caller ended: pressed End or closed the tab. Ended after silence: nobody spoke for the time set in Edit agent (3 minutes unless you changed it). Hit the time limit: reached the maximum call length. Connection lost: dropped without a goodbye. Ended by an error: a voice, model or speech service failed and the agent had to stop. Unknown: nothing was recorded (older calls, server restarts)."
               rows={endings.map(([k, n]) => ({ key: k, name: endingLabel(k), value: n, text: n }))}
             />
           );

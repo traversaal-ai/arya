@@ -136,8 +136,9 @@ backend/
                        the order desk's start_return. A new native tool that
                        changes a real system must go through it too;
                        tools.as_data() marks text from documents and the web.
-    redact.py          card, IBAN and account numbers cut to their last four
-                       before anything a caller said is stored or passed to
+    redact.py          card, IBAN and account numbers cut to their last four,
+                       PINs and security codes removed, before anything a
+                       caller said is stored or passed to
                        a side service (messages, rag_events, tool_events,
                        channel payloads, Mem0, embeddings, web search, the
                        judge); the live speech, model and voice providers
@@ -363,7 +364,8 @@ frontend/src/
                        ConvDetail transcript (Visitors: who the agent
                        remembers, their memories and calls, Forget button).
                        Orb/Transcript/ChatInput/Menu/KbUpload/
-                       StepDots/InfoIcon/CopyField/ConfirmDialog/ErrorNote.
+                       StepDots/InfoIcon/CopyField/ConfirmDialog/ErrorNote/
+                       Spinner; ErrorBoundary around each screen and call.
   widget/              the embeddable build: its own entry, api.js (pk-only,
                        no admin routes - vite.config.widget's forbidAdminApi
                        guard fails the build if one creeps in; stores the

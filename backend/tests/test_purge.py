@@ -1,5 +1,5 @@
 """Deleting an agent, and the retention period, leave nothing behind. Both
-need a database (ARYA_TEST_DSN or DATABASE_URL) and skip without one. They
+need a database (ARYA_TEST_DSN) and skip without one. They
 only touch rows they made: the retention test uses a cut-off of a hundred
 years, so it cannot delete a developer's own calls."""
 

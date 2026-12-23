@@ -7,8 +7,8 @@ Run from backend/:  uv run uvicorn api:app --app-dir src --port 8000
 """
 
 import asyncio
-import contextlib
 import base64
+import contextlib
 import datetime
 import hashlib
 import io
