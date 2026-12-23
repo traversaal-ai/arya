@@ -61,14 +61,21 @@ _READ_VERBS = frozenset(
 _OTHER_VERBS = frozenset(
     "pay charge refund make run execute start submit reserve order buy purchase"
     " transfer approve invoke call trigger manage change do enable disable"
-    " confirm accept reject join leave share invite sign".split())
+    " confirm accept reject join leave share invite sign create add insert"
+    " update edit modify patch set delete remove cancel send post write save"
+    " upsert put replace append rename clear reset drop erase purge destroy"
+    " merge sync schedule reschedule close reopen subscribe unsubscribe attach"
+    " detach unlink register activate deactivate grant revoke redeem apply"
+    " void restore duplicate clone convert notify stop pause resume lock"
+    " unlock toggle configure deploy".split())
 
 
 def enabled() -> bool:
     return (os.environ.get("ARYA_CONFIRM_ACTIONS") or "1").strip() != "0"
 
 
-def _words(name: str) -> list[str]:
+def words(name: str) -> list[str]:
+    """notion-create-view, createView and CREATE_VIEW are the same words."""
     name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
     return [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w]
 
@@ -76,10 +83,15 @@ def _words(name: str) -> list[str]:
 def is_read_name(name: str) -> bool:
     """Is this clearly the name of a tool that only reads? A vendor prefix
     may come before the verb (GOOGLECALENDAR_FIND_EVENT), another verb may
-    not. A word that is also a noun does not count (RUN_SQL_QUERY)."""
-    for word in _words(name):
+    not, and neither may one joined on (FIND_AND_REPLACE). A word that is
+    also a noun does not count (RUN_SQL_QUERY)."""
+    parts = words(name)
+    for i, word in enumerate(parts):
         if word in _READ_VERBS:
-            return True
+            if word == "check" and parts[i + 1:i + 2] in (["in"], ["out"]):
+                return False
+            return not any(a in ("and", "or", "then") and b in _OTHER_VERBS
+                           for a, b in zip(parts[i:], parts[i + 1:]))
         if word in _OTHER_VERBS:
             return False
     return False
@@ -100,7 +112,7 @@ def _norm(value, name: str = ""):
     if isinstance(value, dict):
         kept = {k: v for k, v in value.items() if v not in (None, "", [], {})}
         details = {k: v for k, v in kept.items()
-                   if not _NOTE.search("_".join(_words(k)))}
+                   if not _NOTE.search("_".join(words(k)))}
         return {k: _norm(v, k) for k, v in (details or kept).items()}
     if isinstance(value, list):
         return [_norm(v, name) for v in value]
@@ -117,7 +129,7 @@ def _norm(value, name: str = ""):
         if when.tzinfo:
             when = when.astimezone(datetime.timezone.utc)
         return when.isoformat()
-    label = "_".join(_words(name))
+    label = "_".join(words(name))
     if len(text) > CONTENT_MAX_CHARS and (_CONTENT.search(label) or _NOTE.search(label)):
         return "…"
     return text.strip(" .,!?#'\"")
