@@ -391,6 +391,16 @@ The OpenAI column's STT, LLM, and TTS + voice are each a dropdown under
 **Advanced settings, Models and voice**: a small curated set of current models, not one hardcoded
 default (see `agents.md` → "Swap the OpenAI models" to add another).
 
+**OpenAI's voices end on 6 January 2027.** Give each OpenAI agent a Gemini
+voice before then: it needs a Google API key, and OpenAI still listens and
+thinks. Google then receives the text of each reply. Choose it under
+**Speaking** in Edit agent, or change all agents at once:
+
+```bash
+docker compose exec api uv run python scripts/move_voices.py          # list
+docker compose exec api uv run python scripts/move_voices.py --apply  # change
+```
+
 Typed chat rides LiveKit's `lk.chat` text stream into the **same live
 session**: same brain, tools, documents, and memory as voice.
 

@@ -595,16 +595,24 @@ def speech_endpoint(cfg: dict, keys: dict) -> dict:
 
     o = catalog.get("openai_defaults")
     stt_cfg = cfg.get("stt", {}) or {}
-    tts_cfg = cfg.get("tts", {}) or {}
+    voice = config.openai_agent_voice(cfg)
+    gemini_voice = {
+        "tts_provider": "gemini",
+        "tts_base_url": "",
+        "tts_api_key": keys.get("gemini", ""),
+        "tts_format": "wav",
+        "style": "",
+    } if voice["provider"] == "gemini" else {}
     return {
         "provider": "openai",
         "base_url": OPENAI_BASE_URL,
         "tts_base_url": OPENAI_BASE_URL,
         "api_key": keys.get("openai", ""),
         "stt_model": stt_cfg.get("model", o["stt_model"]),
-        "tts_model": tts_cfg.get("model", o["tts_model"]),
-        "voice": tts_cfg.get("voice", o["voice"]),
+        "tts_model": voice["model"],
+        "voice": voice["voice"],
         "tts_format": "mp3",
+        **gemini_voice,
     }
 
 
@@ -691,7 +699,7 @@ def _backup_llm(cfg: dict, keys: dict, has_tools: bool) -> dict | None:
         return None
     provider, model = spec["provider"], spec.get("model")
     # llm.model belongs to the main provider, and dropping `backup` ends the
-    # recursion.
+    # recursion. text_only below also means no voice is built for it.
     own = {k: v for k, v in (cfg.get("llm") or {}).items()
            if k not in ("backup", "model")}
     sub = cfg | {"provider": provider, "llm": own}
@@ -705,6 +713,24 @@ def _backup_llm(cfg: dict, keys: dict, has_tools: bool) -> dict | None:
         logger.warning(f"backup model not used: {e}")
         return None
     return {"llm": llm, "after_s": float(spec.get("after_s", config.BACKUP_AFTER_S))}
+
+
+def _openai_agent_tts(cfg: dict, keys: dict) -> dict:
+    """The voice of an OpenAI agent, as AgentSession arguments."""
+    voice = config.openai_agent_voice(cfg)
+    if voice["provider"] == "gemini":
+        return {
+            "tts": google.beta.GeminiTTS(
+                model=voice["model"],
+                voice_name=voice["voice"],
+                api_key=keys["gemini"],
+            ),
+            # Off by name: the 3.8 voices support it, and the mark-up it asks
+            # the language model for is set up for Gemini agents only.
+            "expressive": False,
+        }
+    return {"tts": openai.TTS(model=voice["model"], voice=voice["voice"],
+                              api_key=keys["openai"])}
 
 
 def build_session(cfg: dict, keys: dict, *, has_tools: bool,
@@ -836,7 +862,6 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
             " (see agents.md → How to extend → Add a provider)"
         )
 
-    tts_cfg = cfg.get("tts", {})
     api_key = keys["openai"]
     o = catalog.get("openai_defaults")
 
@@ -902,9 +927,6 @@ def build_session(cfg: dict, keys: dict, *, has_tools: bool,
         text_only, cfg, backup,
         stt=openai.STT(**stt_kwargs),
         llm=openai.LLM(**llm_kwargs),
-        tts=openai.TTS(
-            model=tts_cfg.get("model", o["tts_model"]),
-            voice=tts_cfg.get("voice", o["voice"]),
-            api_key=api_key,
-        ),
+        # A text-only session has no voice, so it must not need the key of one.
+        **({} if text_only else _openai_agent_tts(cfg, keys)),
     )

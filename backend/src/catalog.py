@@ -83,6 +83,18 @@ def openai_model(model: str, today: datetime.date | None = None) -> str:
     return model
 
 
+# OpenAI voices that sound male. The rest are female or neutral.
+_MALE_OPENAI_VOICES = {"ash", "ballad", "cedar", "echo", "fable", "onyx", "verse"}
+
+
+def gemini_voice_for(voice: str) -> str:
+    """A Gemini voice close to this OpenAI one. Any other name is returned
+    as it is: it is already a Gemini voice."""
+    if voice and voice not in _OPENAI_VOICES_FULL:
+        return voice
+    return "Charon" if voice in _MALE_OPENAI_VOICES else "Callirrhoe"
+
+
 def openai_llm_entry(model: str) -> dict | None:
     """The per-model flags for an OpenAI language model. A stored catalog
     written before a model existed does not list it, and calling a

@@ -226,6 +226,17 @@ function modelOptionText(m, currentId) {
   return m.hint && m.id !== currentId ? `${m.label} (${m.hint})` : m.label;
 }
 
+// The voices of a speech model an OpenAI agent can use, or null for a model
+// neither list knows.
+function openaiAgentVoices(openai, gemini, model) {
+  if (isGeminiVoiceModel(model)) return gemini?.voices || null;
+  return openai?.tts?.find((m) => m.id === model)?.voices || null;
+}
+
+function isGeminiVoiceModel(model) {
+  return (model || "").startsWith("gemini-");
+}
+
 function ModelHint({ id, list, value }) {
   const hint = catalogOptions(list, value).find((m) => m.id === value)?.hint;
   return hint ? <p id={id} className="hint">{hint}</p> : null;
@@ -391,6 +402,11 @@ export default function Options({
   const [llmModel, setLlmModel] = useState(cfg.llm?.model || "");
   const [ttsModel, setTtsModel] = useState(cfg.tts?.model || "");
   const [voice, setVoice] = useState(cfg.tts?.voice || "");
+  // An OpenAI agent can speak with a Gemini voice (tts.provider). The one
+  // Speaking list holds both companies' models, so the chosen model says
+  // whose voice it is.
+  const [newVoice, setNewVoice] = useState(null);
+  const speaksGemini = isGeminiVoiceModel(ttsModel);
   // Gemini catalog and picks. Kept in their own `gemini` config group
   // rather than the shared stt/llm/tts blocks, which hold whichever
   // provider was configured last: switching from OpenAI would otherwise
@@ -588,8 +604,12 @@ export default function Options({
           setToolCatalog(m.tools || null);
           setSttModel((v) => v || m.defaults.stt_model);
           setLlmModel((v) => v || m.defaults.llm_model);
-          setTtsModel((v) => v || m.defaults.tts_model);
-          setVoice((v) => v || m.defaults.voice);
+          // An older server does not send new_agent_voice.
+          setNewVoice(m.new_agent_voice || { model: m.defaults.tts_model, voice: m.defaults.voice });
+          setTtsModel((v) => v || (cfg.tts?.provider === "gemini"
+            ? m.defaults_by_provider?.gemini?.tts_model
+            : m.new_agent_voice?.model) || m.defaults.tts_model);
+          setVoice((v) => v || (m.new_agent_voice?.voice ?? m.defaults.voice));
           setModelsErr("");
         })
         .catch((e) =>
@@ -693,13 +713,15 @@ export default function Options({
   // supported by both sets rather than sending an invalid pair.
   useEffect(() => {
     if (!models) return;
-    const entry = models.tts.find((m) => m.id === ttsModel);
-    if (entry && voice && !entry.voices.includes(voice)) {
-      // Clamp to the server's default voice (every TTS model's set
-      // includes it), not a hardcoded one.
-      setVoice(modelDefaults?.voice || entry.voices[0]);
+    const list = openaiAgentVoices(models, geminiModels, ttsModel);
+    if (list && voice && !list.includes(voice)) {
+      // Clamp to a default the server named and this model has, not a
+      // hardcoded one.
+      setVoice(
+        [newVoice?.voice, modelDefaults?.voice].find((v) => list.includes(v)) || list[0]
+      );
     }
-  }, [ttsModel, models]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ttsModel, models, geminiModels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Show the real Gemini defaults in the dropdowns instead of a blank
   // selection: the catalog lists the recommended pick first. Only fills
@@ -1023,8 +1045,10 @@ export default function Options({
       // never write an empty model id over a real one.
       next.stt = { ...next.stt, ...(sttModel ? { model: sttModel } : {}) };
       next.llm = { ...base.llm, ...(llmModel ? { model: llmModel } : {}) };
+      const { provider: _was, ...ownTts } = base.tts || {};
       next.tts = {
-        ...base.tts,
+        ...ownTts,
+        ...(speaksGemini ? { provider: "gemini" } : {}),
         ...(ttsModel ? { model: ttsModel } : {}),
         ...(voice ? { voice } : {}),
       };
@@ -1182,6 +1206,9 @@ export default function Options({
   const advProblems = [];
   const searchLabel =
     searchProviders.find((p) => p.id === searchProv)?.label || searchProv;
+  if (setupLoaded && provider === "openai" && speaksGemini && !hasKey("gemini")) {
+    advProblems.push({ section: "models", text: "The Gemini voice needs the Google API key." });
+  }
   if (provider === "local" && localBackend === "vllm" && !vllmLlmUrl.trim()) {
     advProblems.push({ section: "models", text: "The vLLM backend needs an LLM endpoint URL." });
   }
@@ -1655,13 +1682,22 @@ export default function Options({
                       value={ttsModel}
                       onChange={(e) => setTtsModel(e.target.value)}
                     >
-                      {catalogOptions(models?.tts, ttsModel).map((m) => (
-                        <option key={m.id} value={m.id} title={m.id}>
-                          {modelOptionText(m, ttsModel)}
-                        </option>
-                      ))}
+                      <optgroup label="OpenAI">
+                        {(speaksGemini ? models?.tts || [] : catalogOptions(models?.tts, ttsModel)).map((m) => (
+                          <option key={m.id} value={m.id} title={m.id}>
+                            {modelOptionText(m, ttsModel)}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Gemini (Google)">
+                        {(speaksGemini ? catalogOptions(geminiModels?.tts, ttsModel) : geminiModels?.tts || []).map((m) => (
+                          <option key={m.id} value={m.id} title={m.id}>
+                            {modelOptionText(m, ttsModel)}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
-                    <ModelHint id={`${ttsId}-hint`} list={models?.tts} value={ttsModel} />
+                    <ModelHint id={`${ttsId}-hint`} list={speaksGemini ? geminiModels?.tts : models?.tts} value={ttsModel} />
                   </div>
                 </div>
                 <div className="field" style={{ marginTop: 10, marginBottom: 0 }}>
@@ -1674,8 +1710,7 @@ export default function Options({
                     onChange={(e) => setVoice(e.target.value)}
                   >
                     {(() => {
-                      const ttsEntry = models?.tts?.find((m) => m.id === ttsModel);
-                      const list = ttsEntry?.voices || [];
+                      const list = openaiAgentVoices(models, geminiModels, ttsModel) || [];
                       // Keep an out-of-catalog voice visible until the clamp
                       // effect corrects it, instead of a blank selection.
                       const opts = voice && !list.includes(voice) ? [...list, voice] : list;
@@ -1684,9 +1719,29 @@ export default function Options({
                       ));
                     })()}
                   </select>
-                  <VoicePreview provider="openai" model={ttsModel} voice={voice} keyLabel="your OpenAI" />
+                  <VoicePreview
+                    provider={speaksGemini ? "gemini" : "openai"}
+                    model={ttsModel}
+                    voice={voice}
+                    keyLabel={speaksGemini ? "the Google" : "your OpenAI"}
+                  />
                   </div>
                 </div>
+                {speaksGemini && (
+                  <div style={{ marginTop: 12 }}>
+                    <p className="hint" style={{ marginBottom: 10 }}>
+                      OpenAI still listens and thinks. Google receives the text
+                      of each reply and turns it into speech.
+                    </p>
+                    <ApiKeyField
+                      label="Google API key"
+                      name="gemini"
+                      masked={masked.gemini}
+                      onSave={saveKey}
+                      onPending={keyPending}
+                    />
+                  </div>
+                )}
               </div>
             )}
             {provider === "gemini" && (

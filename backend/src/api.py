@@ -461,6 +461,7 @@ async def list_models():
     return {
         "openai": catalog.get("openai_models"),
         "defaults": catalog.get("openai_defaults"),
+        "new_agent_voice": config.new_agent_voice(),
         "local": catalog.get("local_backends"),
         "defaults_by_provider": {
             "openai": catalog.get("openai_defaults"),
