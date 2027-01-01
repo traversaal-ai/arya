@@ -615,6 +615,36 @@ def _connector_problems(cfg: dict, keys: dict, connections: list[dict]) -> list[
     return problems
 
 
+def openai_agent_voice(cfg: dict) -> dict:
+    """{provider, model, voice} an OpenAI agent speaks with.
+
+    tts.provider "gemini" gives it a Google voice while OpenAI still listens
+    and thinks: OpenAI's own voices end on 6 January 2027, and what replaces
+    them does not fit this pipeline. Only the owner's choice sets it, because
+    the text of every reply then goes to Google as well."""
+    tts = cfg.get("tts") or {}
+    if tts.get("provider") == "gemini":
+        d = catalog.get("gemini_defaults")
+        model = tts.get("model") or ""
+        return {
+            "provider": "gemini",
+            "model": model if model.startswith("gemini-") else d["tts_model"],
+            "voice": catalog.gemini_voice_for(tts.get("voice") or ""),
+        }
+    d = catalog.get("openai_defaults")
+    return {"provider": "openai", "model": tts.get("model") or d["tts_model"],
+            "voice": tts.get("voice") or d["voice"]}
+
+
+def new_agent_voice(today: datetime.date | None = None) -> dict:
+    """The voice the Edit agent screen starts a new OpenAI agent with:
+    OpenAI's while its model works, a Gemini one from the day it ends."""
+    own = openai_agent_voice({})
+    if catalog.openai_retired(own["model"], today):
+        return openai_agent_voice({"tts": {"provider": "gemini"}})
+    return own
+
+
 def start_problems(cfg: dict, keys: dict, *, text_only: bool = False) -> list[str]:
     """What makes a call impossible: without these there is no language
     model, no hearing or no voice. The worker checks them before it builds
@@ -633,15 +663,18 @@ def start_problems(cfg: dict, keys: dict, *, text_only: bool = False) -> list[st
     elif provider == "openai" and not text_only:
         # Language models are switched to their replacement by themselves
         # (catalog.openai_model); speech has none to switch to.
-        d = catalog.get("openai_defaults")
-        for stage, key, what in (("tts", "tts_model", "voice"),
-                                 ("stt", "stt_model", "speech to text")):
-            model = (cfg.get(stage) or {}).get("model") or d[key]
+        for what, model in _openai_speech(cfg):
             if catalog.openai_retired(model):
                 problems.append(
                     f"OpenAI has switched off the {what} model '{model}'."
-                    " Pick another model or provider in Edit agent."
+                    " Pick another one in Edit agent."
                 )
+        if (openai_agent_voice(cfg)["provider"] == "gemini"
+                and not keys.get("gemini")):
+            problems.append(
+                "This agent speaks with a Gemini voice, and the Google API key"
+                " is missing. Add it in Edit agent."
+            )
     elif provider == "groq" and not keys.get("groq"):
         problems.append("The Groq API key is missing. Add it in Edit agent.")
     elif provider == "gemini" and not keys.get("gemini"):
@@ -661,24 +694,32 @@ def start_problems(cfg: dict, keys: dict, *, text_only: bool = False) -> list[st
     return problems
 
 
+def _openai_speech(cfg: dict) -> list[tuple[str, str]]:
+    """(what it does, model) for each OpenAI speech model this agent uses."""
+    voice = openai_agent_voice(cfg)
+    stt = ((cfg.get("stt") or {}).get("model")
+           or catalog.get("openai_defaults")["stt_model"])
+    return ([("voice", voice["model"])] if voice["provider"] == "openai" else []
+            ) + [("speech to text", stt)]
+
+
 def warnings(cfg: dict, today: datetime.date | None = None) -> list[str]:
     """What will stop this agent on a known day, for the owner's screens.
     Never a reason to refuse anything, and not for a visitor: a new kind of
     problem goes in start_problems or validate."""
     if cfg.get("provider", "openai") != "openai":
         return []
-    d = catalog.get("openai_defaults")
     out = []
-    for stage, key, what in (("tts", "tts_model", "voice"),
-                             ("stt", "stt_model", "speech to text")):
-        model = (cfg.get(stage) or {}).get("model") or d[key]
+    for what, model in _openai_speech(cfg):
         ends, replacement = catalog.OPENAI_RETIRES.get(model, (None, None))
         if ends and not replacement and not catalog.openai_retired(model, today):
             out.append(
                 f"OpenAI switches off the {what} model '{model}' on"
                 f" {ends.day} {ends:%B %Y}. From that day this agent cannot take"
-                " calls. Before then, choose Gemini or the local voices in Edit"
-                " agent, then test it."
+                " calls. Before then, "
+                + ("choose a Gemini voice" if what == "voice"
+                   else "choose another model") +
+                " in Edit agent, then test it."
             )
     return out
 

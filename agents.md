@@ -418,7 +418,10 @@ read by the worker at the start of every job. Shape (see any template):
                                                             // the main model fails or is silent that long;
                                                             // another provider, model/after_s optional
   "tts":  { "model": "gpt-4o-mini-tts", "voice": "alloy" }, // openai path; voice options
-                                                            // depend on the TTS model
+                                                            // depend on the TTS model.
+                                                            // "provider": "gemini" here gives the agent
+                                                            // a Gemini voice and nothing else of Google's
+                                                            // (config.openai_agent_voice)
   "local": {                                     // local path - see providers.py
     "backend": "ollama" | "vllm",                // which backend serves the LLM
     "ollama": { "llm_url": "", "llm_model": "qwen3.5:2b" },    // blank url = bundled Ollama
@@ -772,6 +775,14 @@ agents and stored catalog rows that still name it. Speech models have no
 drop-in replacement, so after their day `config.validate()` reports them as
 a problem: the three OpenAI voices end on 6 Jan 2027 and the three
 `*-transcribe`/Whisper models on 26 Feb 2027.
+
+An OpenAI agent leaves OpenAI's voices by speaking with a Gemini one
+(`tts.provider: "gemini"`, needs the Google key). Arya never makes that
+switch by itself, because Google then receives the text of every reply. The
+owner picks it under **Speaking** in Edit agent, or changes every agent at
+once with `backend/scripts/move_voices.py` (it lists first and changes only
+with `--apply`). From 6 Jan 2027 Edit agent starts a new OpenAI agent with a
+Gemini voice (`config.new_agent_voice`).
 
 **Tune how long a caller waits, and when they may cut in** - both are in
 `providers.py`. Local stages give up after 20, 30 and 20 seconds

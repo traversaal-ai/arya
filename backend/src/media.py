@@ -188,8 +188,12 @@ async def synthesize(
     body = (text or "").strip()
     if not body:
         raise MediaError("there was nothing to say")
-    if endpoint.get("provider") == "gemini":
-        return await _gemini_synthesize(endpoint, body)
+    # An OpenAI agent can speak with a Gemini voice: its endpoint then names
+    # the voice's provider and key apart from the ones that transcribe.
+    if endpoint.get("tts_provider", endpoint.get("provider")) == "gemini":
+        return await _gemini_synthesize(
+            {**endpoint, "api_key": endpoint.get("tts_api_key",
+                                                 endpoint.get("api_key"))}, body)
     owned = client is None
     http = client or httpx.AsyncClient(timeout=SPEECH_TIMEOUT)
     try:

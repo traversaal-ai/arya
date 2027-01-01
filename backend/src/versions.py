@@ -166,6 +166,7 @@ LABELS = {
     "gemini.tts_model": _VOICE,
     "local.vllm.tts_url": _VOICE,
     "local.vllm.tts_model": _VOICE,
+    "tts.provider": _VOICE,
     "tts.voice": "Speaking voice",
     "groq.voice": "Speaking voice",
     "gemini.voice": "Speaking voice",
